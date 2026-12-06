@@ -94,6 +94,18 @@ private fun ModulesLayout.colorOf(key: String): Color = colors[key]?.let { Color
 private fun moduleById(id: String): AppModule? = allModules.find { it.id == id }
 private fun ModulesLayout.nameOf(m: AppModule) = names[m.id] ?: m.title
 
+/** Tri alphabétique français (sans tenir compte des majuscules ni des accents). */
+private val frenchOrder = java.text.Collator.getInstance(java.util.Locale.FRENCH).apply { strength = java.text.Collator.PRIMARY }
+
+private fun ModulesLayout.nameOfId(id: String) = moduleById(id)?.let { nameOf(it) } ?: id
+
+/** Groupes d'abord (par ordre alphabétique), puis modules seuls (par ordre alphabétique). */
+private fun ModulesLayout.sortedItems(): List<LayoutItem> =
+    items.filterIsInstance<GroupItem>().sortedWith(compareBy(frenchOrder) { it.name }) +
+        items.filterIsInstance<ModuleItem>().sortedWith(compareBy(frenchOrder) { nameOfId(it.moduleId) })
+
+private fun ModulesLayout.sortedIds(ids: List<String>) = ids.sortedWith(compareBy(frenchOrder) { nameOfId(it) })
+
 /** Ce qu'on est en train de renommer. */
 /** Tuile dont on choisit la couleur : clé + nom affiché. */
 private data class ColorTarget(val key: String, val name: String)
@@ -152,6 +164,7 @@ fun ModulesScreen(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                     .flatMap { if (it is GroupItem) it.moduleIds else listOf((it as ModuleItem).moduleId) }
                     .mapNotNull { moduleById(it) }
                     .filter { layout.nameOf(it).contains(q, ignoreCase = true) }
+                    .sortedWith(compareBy(frenchOrder) { layout.nameOf(it) })
                 if (results.isEmpty()) {
                     Box(Modifier.fillMaxSize().padding(padding).padding(32.dp), contentAlignment = Alignment.Center) {
                         Text("Aucun module ne correspond à « $q »", textAlign = TextAlign.Center)
@@ -180,7 +193,7 @@ fun ModulesScreen(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
             }
 
             ModuleGrid(Modifier.padding(padding)) {
-                items(layout.items, key = { it.key }) { item ->
+                items(layout.sortedItems(), key = { it.key }) { item ->
                     val dragging = dragKey == item.key
                     Box(
                         Modifier
@@ -233,7 +246,7 @@ fun ModulesScreen(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                                         Icon(m.icon, contentDescription = null, modifier = Modifier.size(48.dp), tint = contentFor(bg))
                                     }
                                 }
-                                DropdownMenu(expanded = menuKey == item.key, onDismissRequest = { menuKey = null }) {
+                                if (menuKey == item.key) DropdownMenu(expanded = true, onDismissRequest = { menuKey = null }) {
                                     DropdownMenuItem(text = { Text("Renommer") }, onClick = {
                                         menuKey = null; renaming = RenameTarget.Module(m, layout.nameOf(m))
                                     })
@@ -247,7 +260,7 @@ fun ModulesScreen(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                                 TileCard(highlighted, bg, onClick = { openGroupId = item.id }) {
                                     TileLabel(item.name) { GroupIcons(item.moduleIds, contentFor(bg)) }
                                 }
-                                DropdownMenu(expanded = menuKey == item.key, onDismissRequest = { menuKey = null }) {
+                                if (menuKey == item.key) DropdownMenu(expanded = true, onDismissRequest = { menuKey = null }) {
                                     DropdownMenuItem(text = { Text("Renommer") }, onClick = {
                                         menuKey = null; renaming = RenameTarget.Group(item.id, item.name)
                                     })
@@ -290,7 +303,7 @@ fun ModulesScreen(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                     }
                     Spacer(Modifier.height(8.dp))
                     ModuleGrid(Modifier.heightIn(max = 480.dp), padding = PaddingValues(4.dp)) {
-                        items(g.moduleIds, key = { it }) { id ->
+                        items(layout.sortedIds(g.moduleIds), key = { it }) { id ->
                             val m = moduleById(id) ?: return@items
                             SimpleModuleTile(
                                 module = m,
@@ -425,7 +438,7 @@ private fun SimpleModuleTile(
         ) {
             TileLabel(name) { Icon(module.icon, contentDescription = null, modifier = Modifier.size(48.dp), tint = contentFor(color)) }
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) { menu { expanded = false } }
+        if (expanded) DropdownMenu(expanded = true, onDismissRequest = { expanded = false }) { menu { expanded = false } }
     }
 }
 
