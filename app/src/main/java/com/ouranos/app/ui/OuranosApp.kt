@@ -1,6 +1,12 @@
 package com.ouranos.app.ui
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -85,8 +91,9 @@ fun OuranosApp() {
 
     ModalNavigationDrawer(
         drawerState = drawer,
-        // Le menu ne s'ouvre en glissant que sur l'accueil et la liste des modules.
-        gesturesEnabled = route == "home" || route == "modules" || drawer.isOpen,
+        // Le glissement natif (très sensible, sur tout l'écran) ne sert qu'à refermer le menu.
+        // L'ouverture au doigt se fait par la bande au bord gauche, plus bas.
+        gesturesEnabled = drawer.isOpen,
         drawerContent = {
             ModalDrawerSheet {
                 Text(
@@ -113,6 +120,7 @@ fun OuranosApp() {
             }
         },
     ) {
+        Box(Modifier.fillMaxSize()) {
         NavHost(navController = nav, startDestination = "home") {
             composable("home") {
                 HomeScreen(onMenu = openMenu, onModules = { goTo("modules") })
@@ -126,7 +134,41 @@ fun OuranosApp() {
                 }
             }
         }
+        if (route == "home" || route == "modules") {
+            EdgeSwipeOpener(onOpen = openMenu)
+        }
+        }
     }
+}
+
+/**
+ * Bande fine au bord gauche de l'écran : il faut partir du bord et glisser franchement
+ * vers la droite pour ouvrir le menu.
+ */
+@Composable
+private fun EdgeSwipeOpener(onOpen: () -> Unit) {
+    val density = LocalDensity.current
+    val threshold = with(density) { 90.dp.toPx() }
+    Box(
+        Modifier
+            .fillMaxHeight()
+            .width(20.dp)
+            .pointerInput(Unit) {
+                var total = 0f
+                var opened = false
+                detectHorizontalDragGestures(
+                    onDragStart = { total = 0f; opened = false },
+                    onHorizontalDrag = { change, amount ->
+                        total += amount
+                        if (!opened && total > threshold) {
+                            opened = true
+                            change.consume()
+                            onOpen()
+                        }
+                    },
+                )
+            },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
