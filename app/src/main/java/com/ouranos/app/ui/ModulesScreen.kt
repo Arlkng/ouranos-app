@@ -25,7 +25,9 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -56,6 +58,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -76,10 +86,18 @@ import com.ouranos.app.ui.theme.SkyBackground
 val TileGray = Color(0xFFA3A3A3)
 private val TileContent = Color(0xFF15183F)
 
+/** Couleur de texte lisible sur un fond donné. */
+private fun contentFor(bg: Color): Color = if (bg.luminance() > 0.45f) TileContent else Color.White
+
+private fun ModulesLayout.colorOf(key: String): Color = colors[key]?.let { Color(it.toInt()) } ?: TileGray
+
 private fun moduleById(id: String): AppModule? = allModules.find { it.id == id }
 private fun ModulesLayout.nameOf(m: AppModule) = names[m.id] ?: m.title
 
 /** Ce qu'on est en train de renommer. */
+/** Tuile dont on choisit la couleur : clé + nom affiché. */
+private data class ColorTarget(val key: String, val name: String)
+
 private sealed interface RenameTarget {
     data class Module(val module: AppModule, val current: String) : RenameTarget
     data class Group(val id: Long, val current: String) : RenameTarget
@@ -91,6 +109,7 @@ fun ModulesScreen(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var openGroupId by rememberSaveable { mutableStateOf<Long?>(null) }
     var renaming by remember { mutableStateOf<RenameTarget?>(null) }
+    var coloring by remember { mutableStateOf<ColorTarget?>(null) }
 
     // État du glisser-déposer
     val bounds = remember { mutableStateMapOf<String, Rect>() }
@@ -143,10 +162,14 @@ fun ModulesScreen(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                             SimpleModuleTile(
                                 module = m,
                                 name = layout.nameOf(m),
+                                color = layout.colorOf("m:${m.id}"),
                                 onClick = { onOpen(m) },
                                 menu = { close ->
                                     DropdownMenuItem(text = { Text("Renommer") }, onClick = {
                                         close(); renaming = RenameTarget.Module(m, layout.nameOf(m))
+                                    })
+                                    DropdownMenuItem(text = { Text("Couleur") }, onClick = {
+                                        close(); coloring = ColorTarget("m:${m.id}", layout.nameOf(m))
                                     })
                                 },
                             )
@@ -204,24 +227,32 @@ fun ModulesScreen(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                         when (item) {
                             is ModuleItem -> {
                                 val m = moduleById(item.moduleId) ?: return@Box
-                                TileCard(highlighted, onClick = { onOpen(m) }) {
+                                val bg = layout.colorOf(item.key)
+                                TileCard(highlighted, bg, onClick = { onOpen(m) }) {
                                     TileLabel(layout.nameOf(m)) {
-                                        Icon(m.icon, contentDescription = null, modifier = Modifier.size(48.dp), tint = TileContent)
+                                        Icon(m.icon, contentDescription = null, modifier = Modifier.size(48.dp), tint = contentFor(bg))
                                     }
                                 }
                                 DropdownMenu(expanded = menuKey == item.key, onDismissRequest = { menuKey = null }) {
                                     DropdownMenuItem(text = { Text("Renommer") }, onClick = {
                                         menuKey = null; renaming = RenameTarget.Module(m, layout.nameOf(m))
                                     })
+                                    DropdownMenuItem(text = { Text("Couleur") }, onClick = {
+                                        menuKey = null; coloring = ColorTarget(item.key, layout.nameOf(m))
+                                    })
                                 }
                             }
                             is GroupItem -> {
-                                TileCard(highlighted, onClick = { openGroupId = item.id }) {
-                                    TileLabel(item.name) { GroupIcons(item.moduleIds) }
+                                val bg = layout.colorOf(item.key)
+                                TileCard(highlighted, bg, onClick = { openGroupId = item.id }) {
+                                    TileLabel(item.name) { GroupIcons(item.moduleIds, contentFor(bg)) }
                                 }
                                 DropdownMenu(expanded = menuKey == item.key, onDismissRequest = { menuKey = null }) {
                                     DropdownMenuItem(text = { Text("Renommer") }, onClick = {
                                         menuKey = null; renaming = RenameTarget.Group(item.id, item.name)
+                                    })
+                                    DropdownMenuItem(text = { Text("Couleur") }, onClick = {
+                                        menuKey = null; coloring = ColorTarget(item.key, item.name)
                                     })
                                     DropdownMenuItem(text = { Text("Défaire le groupe") }, onClick = {
                                         menuKey = null; ModulesLayoutStore.ungroup(item.id)
@@ -250,6 +281,9 @@ fun ModulesScreen(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        IconButton(onClick = { coloring = ColorTarget(g.key, g.name) }) {
+                            Icon(Icons.Filled.Palette, contentDescription = "Couleur du groupe")
+                        }
                         IconButton(onClick = { renaming = RenameTarget.Group(g.id, g.name) }) {
                             Icon(Icons.Filled.Edit, contentDescription = "Renommer le groupe")
                         }
@@ -261,10 +295,14 @@ fun ModulesScreen(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                             SimpleModuleTile(
                                 module = m,
                                 name = layout.nameOf(m),
+                                color = layout.colorOf("m:${m.id}"),
                                 onClick = { openGroupId = null; onOpen(m) },
                                 menu = { close ->
                                     DropdownMenuItem(text = { Text("Renommer") }, onClick = {
                                         close(); renaming = RenameTarget.Module(m, layout.nameOf(m))
+                                    })
+                                    DropdownMenuItem(text = { Text("Couleur") }, onClick = {
+                                        close(); coloring = ColorTarget("m:${m.id}", layout.nameOf(m))
                                     })
                                     DropdownMenuItem(text = { Text("Sortir du groupe") }, onClick = {
                                         close(); ModulesLayoutStore.removeFromGroup(g.id, m.id)
@@ -276,6 +314,15 @@ fun ModulesScreen(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                 }
             }
         }
+    }
+
+    coloring?.let { target ->
+        ColorDialog(
+            name = target.name,
+            current = layout.colors[target.key],
+            onDismiss = { coloring = null },
+            onChoose = { argb -> ModulesLayoutStore.setColor(target.key, argb); coloring = null },
+        )
     }
 
     renaming?.let { target ->
@@ -320,10 +367,10 @@ private fun ModuleGrid(
 }
 
 @Composable
-private fun TileCard(highlighted: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
+private fun TileCard(highlighted: Boolean, color: Color, onClick: () -> Unit, content: @Composable () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().aspectRatio(1f).scale(if (highlighted) 1.06f else 1f).clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = TileGray, contentColor = TileContent),
+        colors = CardDefaults.cardColors(containerColor = color, contentColor = contentFor(color)),
         border = if (highlighted) BorderStroke(3.dp, Glow) else null,
     ) { content() }
 }
@@ -343,13 +390,13 @@ private fun TileLabel(name: String, icon: @Composable () -> Unit) {
 
 /** Aperçu d'un groupe : les icônes de ses 4 premiers modules en grille 2×2. */
 @Composable
-private fun GroupIcons(moduleIds: List<String>) {
+private fun GroupIcons(moduleIds: List<String>, tint: Color) {
     val icons = moduleIds.mapNotNull { moduleById(it)?.icon }.take(4)
-    Surface(shape = RoundedCornerShape(14.dp), color = NightBlue.copy(alpha = 0.18f)) {
+    Surface(shape = RoundedCornerShape(14.dp), color = tint.copy(alpha = 0.15f)) {
         Column(Modifier.padding(6.dp)) {
             icons.chunked(2).forEach { row ->
                 Row {
-                    row.forEach { Icon(it, contentDescription = null, modifier = Modifier.padding(2.dp).size(22.dp), tint = TileContent) }
+                    row.forEach { Icon(it, contentDescription = null, modifier = Modifier.padding(2.dp).size(22.dp), tint = tint) }
                 }
             }
         }
@@ -362,6 +409,7 @@ private fun GroupIcons(moduleIds: List<String>) {
 private fun SimpleModuleTile(
     module: AppModule,
     name: String,
+    color: Color,
     onClick: () -> Unit,
     menu: @Composable (close: () -> Unit) -> Unit,
 ) {
@@ -373,9 +421,9 @@ private fun SimpleModuleTile(
                 onClick = onClick,
                 onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); expanded = true },
             ),
-            colors = CardDefaults.cardColors(containerColor = TileGray, contentColor = TileContent),
+            colors = CardDefaults.cardColors(containerColor = color, contentColor = contentFor(color)),
         ) {
-            TileLabel(name) { Icon(module.icon, contentDescription = null, modifier = Modifier.size(48.dp), tint = TileContent) }
+            TileLabel(name) { Icon(module.icon, contentDescription = null, modifier = Modifier.size(48.dp), tint = contentFor(color)) }
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) { menu { expanded = false } }
     }
@@ -398,5 +446,72 @@ private fun RenameDialog(initial: String, hint: String?, onDismiss: () -> Unit, 
         },
         confirmButton = { TextButton(onClick = { onConfirm(name) }) { Text("Enregistrer") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
+    )
+}
+
+private val palette = listOf(
+    0xFFA3A3A3, 0xFFFFFFFF, 0xFFF4D35E, 0xFFF28C28, 0xFFE63946, 0xFFF06292,
+    0xFFB39DDB, 0xFF7A22E6, 0xFF3F51B5, 0xFF42A5F5, 0xFF26C6DA, 0xFF66BB6A,
+    0xFF8D6E63, 0xFF37474F, 0xFF0E1A6E, 0xFF000000,
+)
+
+/** Choix d'une couleur de fond : palette + code hexadécimal libre. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ColorDialog(name: String, current: Long?, onDismiss: () -> Unit, onChoose: (Long?) -> Unit) {
+    val currentArgb = current ?: 0xFFA3A3A3
+    var hex by rememberSaveable { mutableStateOf(String.format("%06X", currentArgb and 0xFFFFFF)) }
+    val parsedHex = hex.trim().removePrefix("#").takeIf { it.length == 6 }?.toLongOrNull(16)?.let { 0xFF000000 or it }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Couleur de « $name »") },
+        text = {
+            Column {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    palette.forEach { argb ->
+                        val c = Color(argb.toInt())
+                        val selected = argb == currentArgb
+                        Box(
+                            Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(c)
+                                .border(2.dp, if (selected) Glow else Color.White.copy(alpha = 0.35f), CircleShape)
+                                .clickable { onChoose(if (argb == 0xFFA3A3A3) null else argb) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = contentFor(c))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = hex,
+                        onValueChange = { v -> hex = v.uppercase().filter { it.isDigit() || it in 'A'..'F' }.take(6) },
+                        prefix = { Text("#") },
+                        label = { Text("Code couleur") },
+                        singleLine = true,
+                        isError = parsedHex == null,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.size(12.dp))
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape)
+                            .background(parsedHex?.let { Color(it.toInt()) } ?: Color.Transparent)
+                            .border(2.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = parsedHex != null, onClick = { onChoose(parsedHex) }) { Text("Appliquer le code") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { onChoose(null) }) { Text("Par défaut") }
+                TextButton(onClick = onDismiss) { Text("Annuler") }
+            }
+        },
     )
 }

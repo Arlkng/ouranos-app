@@ -24,6 +24,8 @@ data class ModulesLayout(
     val items: List<LayoutItem> = emptyList(),
     /** Noms personnalisés des modules (id du module -> nom choisi). */
     val names: Map<String, String> = emptyMap(),
+    /** Couleurs de fond personnalisées (clé de la tuile -> couleur ARGB). */
+    val colors: Map<String, Long> = emptyMap(),
 )
 
 /** Organisation de la page Modules (groupes, ordre, noms), enregistrée sur le téléphone. */
@@ -64,7 +66,9 @@ object ModulesLayoutStore {
 
     @Synchronized
     private fun update(change: (ModulesLayout) -> ModulesLayout) {
-        val next = change(_state.value)
+        val changed = change(_state.value)
+        val groupKeys = changed.items.filterIsInstance<GroupItem>().map { it.key }.toSet()
+        val next = changed.copy(colors = changed.colors.filterKeys { it.startsWith("m:") || it in groupKeys })
         if (next == _state.value) return
         _state.value = next
         file?.let { f ->
@@ -77,6 +81,11 @@ object ModulesLayoutStore {
     fun renameModule(moduleId: String, name: String) = update {
         val n = name.trim()
         it.copy(names = if (n.isEmpty()) it.names - moduleId else it.names + (moduleId to n))
+    }
+
+    /** Change la couleur de fond d'une tuile ; null = couleur par défaut. */
+    fun setColor(key: String, argb: Long?) = update {
+        it.copy(colors = if (argb == null) it.colors - key else it.colors + (key to argb))
     }
 
     fun renameGroup(groupId: Long, name: String) = update { l ->
@@ -154,6 +163,7 @@ object ModulesLayoutStore {
             }
         })
         put("names", JSONObject(l.names))
+        put("colors", JSONObject().apply { l.colors.forEach { (k, v) -> put(k, v) } })
     }.toString()
 
     private fun parse(text: String): ModulesLayout {
@@ -166,6 +176,11 @@ object ModulesLayoutStore {
             } else ModuleItem(j.getString("id"))
         }
         val n = o.optJSONObject("names") ?: JSONObject()
-        return ModulesLayout(items, n.keys().asSequence().associateWith { n.getString(it) })
+        val c = o.optJSONObject("colors") ?: JSONObject()
+        return ModulesLayout(
+            items,
+            n.keys().asSequence().associateWith { n.getString(it) },
+            c.keys().asSequence().associateWith { c.getLong(it) },
+        )
     }
 }
