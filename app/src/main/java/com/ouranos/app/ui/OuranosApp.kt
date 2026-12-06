@@ -118,7 +118,7 @@ fun OuranosApp() {
                 HomeScreen(onMenu = openMenu, onModules = { goTo("modules") })
             }
             composable("modules") {
-                ModulesScreen(modules = allModules, onMenu = openMenu, onOpen = { nav.navigate("module/${it.id}") })
+                ModulesScreen(onMenu = openMenu, onOpen = { nav.navigate("module/${it.id}") })
             }
             allModules.forEach { module ->
                 composable("module/${module.id}") {
@@ -131,7 +131,7 @@ fun OuranosApp() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SkyTopBar(onMenu: () -> Unit, title: String = "Ouranos") {
+internal fun SkyTopBar(onMenu: () -> Unit, title: String = "Ouranos") {
     CenterAlignedTopAppBar(
         title = { Text(title, fontWeight = FontWeight.SemiBold) },
         navigationIcon = {
@@ -168,75 +168,6 @@ fun HomeScreen(onMenu: () -> Unit, onModules: () -> Unit) {
                     Text("Voir les modules")
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun ModulesScreen(modules: List<AppModule>, onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
-    val shown = modules.filter { it.title.contains(query.trim(), ignoreCase = true) }
-    SkyBackground {
-        Scaffold(
-            containerColor = Color.Transparent,
-            topBar = { SkyTopBar(onMenu, "Modules") },
-            bottomBar = {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Rechercher un module") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(28.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .imePadding()
-                        .padding(16.dp),
-                )
-            },
-        ) { padding ->
-            if (shown.isEmpty()) {
-                Column(
-                    Modifier.fillMaxSize().padding(padding).padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) { Text("Aucun module ne correspond à « ${query.trim()} »", textAlign = TextAlign.Center) }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    modifier = Modifier.fillMaxSize().padding(padding),
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    items(shown, key = { it.id }) { module -> ModuleTile(module) { onOpen(module) } }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModuleTile(module: AppModule, onClick: () -> Unit) {
-    Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().aspectRatio(1f),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Icon(module.icon, contentDescription = null, modifier = Modifier.size(48.dp), tint = Glow)
-            Spacer(Modifier.height(12.dp))
-            Text(module.title, style = MaterialTheme.typography.titleMedium)
-            Text(module.description, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
         }
     }
 }
