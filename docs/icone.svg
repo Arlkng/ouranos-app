@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="432" height="432" viewBox="0 0 108 108">
-<defs><linearGradient id="bg" x1="0" y1="0" x2="108" y2="108" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#0B1530"/><stop offset="1" stop-color="#3A1E6E"/></linearGradient>
-<linearGradient id="pl" x1="42" y1="40" x2="66" y2="70" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFE29A"/><stop offset="1" stop-color="#E0743C"/></linearGradient></defs>
-<rect width="108" height="108" fill="url(#bg)"/>
-<path d="M28.6,30a1.4,1.4 0,1 1,2.8,0a1.4,1.4 0,1 1,-2.8,0z" fill="#FFFFFF" fill-opacity="0.85"/><path d="M74.9,26a1.1,1.1 0,1 1,2.2,0a1.1,1.1 0,1 1,-2.2,0z" fill="#FFFFFF" fill-opacity="0.85"/><path d="M84.4,38a1.6,1.6 0,1 1,3.2,0a1.6,1.6 0,1 1,-3.2,0z" fill="#FFFFFF" fill-opacity="0.85"/><path d="M25.0,74a1.0,1.0 0,1 1,2.0,0a1.0,1.0 0,1 1,-2.0,0z" fill="#FFFFFF" fill-opacity="0.85"/><path d="M68.8,82a1.2,1.2 0,1 1,2.4,0a1.2,1.2 0,1 1,-2.4,0z" fill="#FFFFFF" fill-opacity="0.85"/><path d="M39.1,80a0.9,0.9 0,1 1,1.8,0a0.9,0.9 0,1 1,-1.8,0z" fill="#FFFFFF" fill-opacity="0.85"/><path d="M57.2,24a0.8,0.8 0,1 1,1.6,0a0.8,0.8 0,1 1,-1.6,0z" fill="#FFFFFF" fill-opacity="0.85"/><path d="M85.1,70a0.9,0.9 0,1 1,1.8,0a0.9,0.9 0,1 1,-1.8,0z" fill="#FFFFFF" fill-opacity="0.85"/>
-<g transform="rotate(-20 54 54)"><path d="M24,54 A30,8 0,0 1,84,54" fill="none" stroke="#BFD7FF" stroke-width="3" stroke-linecap="round"/></g>
-<path d="M37,54a17,17 0,1 1,34,0a17,17 0,1 1,-34,0z" fill="url(#pl)"/>
-<g transform="rotate(-20 54 54)"><path d="M84,54 A30,8 0,0 1,24,54" fill="none" stroke="#BFD7FF" stroke-width="3" stroke-linecap="round"/></g>
-</svg>
