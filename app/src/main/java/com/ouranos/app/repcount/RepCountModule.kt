@@ -71,6 +71,7 @@ fun RepCountModule(onExit: () -> Unit) {
     val context = LocalContext.current
     remember { RepCountStore.init(context); true }
     val nav = rememberNavController()
+    RepCountTheme {
     NavHost(navController = nav, startDestination = "home") {
         composable("home") {
             RepCountHome(
@@ -107,6 +108,7 @@ fun RepCountModule(onExit: () -> Unit) {
                 },
             )
         }
+    }
     }
 }
 
