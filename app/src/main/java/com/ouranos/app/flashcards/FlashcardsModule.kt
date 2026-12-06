@@ -17,6 +17,7 @@ fun FlashcardsModule(onExit: () -> Unit) {
                 onBack = onExit,
                 onOpenDeck = { nav.navigate("deck/$it") },
                 onOpenSettings = { nav.navigate("intervals") },
+                onOpenNotif = { nav.navigate("notif") },
             )
         }
         composable("deck/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -39,6 +40,9 @@ fun FlashcardsModule(onExit: () -> Unit) {
                 includeAll = entry.arguments?.getBoolean("all") ?: false,
                 onBack = { nav.popBackStack() },
             )
+        }
+        composable("notif") {
+            NotifSettingsScreen(onBack = { nav.popBackStack() })
         }
         composable("intervals") {
             IntervalsScreen(onBack = { nav.popBackStack() })

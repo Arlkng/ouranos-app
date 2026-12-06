@@ -86,6 +86,25 @@ object FlashcardStore {
         it.copy(cards = it.cards + Card(nextId(it), deckId, front.trim(), back.trim(), System.currentTimeMillis()))
     }
 
+    /** Crée un paquet avec ses cartes (import Excel). Renvoie l'id du paquet. */
+    fun importDeck(name: String, pairs: List<Pair<String, String>>): Long {
+        var deckId = 0L
+        update { d ->
+            deckId = nextId(d)
+            val now = System.currentTimeMillis()
+            val cards = pairs.mapIndexed { i, (f, b) -> Card(deckId + 1 + i, deckId, f.trim(), b.trim(), now) }
+            d.copy(decks = d.decks + Deck(deckId, name.trim()), cards = d.cards + cards)
+        }
+        return deckId
+    }
+
+    /** Ajoute des cartes à un paquet existant (import Excel). */
+    fun addCards(deckId: Long, pairs: List<Pair<String, String>>) = update { d ->
+        val start = nextId(d)
+        val now = System.currentTimeMillis()
+        d.copy(cards = d.cards + pairs.mapIndexed { i, (f, b) -> Card(start + i, deckId, f.trim(), b.trim(), now) })
+    }
+
     fun editCard(id: Long, front: String, back: String) = update { d ->
         d.copy(cards = d.cards.map { if (it.id == id) it.copy(front = front.trim(), back = back.trim()) else it })
     }

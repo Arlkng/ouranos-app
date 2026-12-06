@@ -1,5 +1,8 @@
 package com.ouranos.app.flashcards
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,7 +28,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card as CardSurface
@@ -53,6 +63,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import com.ouranos.app.ui.readLimited
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -111,16 +125,85 @@ private fun formatDue(millis: Long): String =
     if (millis <= System.currentTimeMillis()) "à réviser"
     else "le " + dateFormat.format(Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()))
 
+// ---------- Excel ----------
+
+private fun fileName(name: String) =
+    name.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().replace(' ', '-').ifBlank { "paquet" }.take(40)
+
+/** Export Excel : renvoie une fonction qui lance l'enregistrement des paquets donnés. */
+@Composable
+private fun rememberExcelExport(toast: (String) -> Unit): (List<Long>, String) -> Unit {
+    val context = LocalContext.current
+    var pending by remember { mutableStateOf<List<Long>>(emptyList()) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(Xlsx.MIME)) { uri: Uri? ->
+        if (uri != null) {
+            val data = FlashcardStore.state.value
+            val sheets = data.decks.filter { it.id in pending }.map { d ->
+                Sheet(d.name, data.cardsOf(d.id).map { it.front to it.back })
+            }
+            runCatching { context.contentResolver.openOutputStream(uri)!!.use { Xlsx.write(sheets, it) } }
+                .onSuccess { toast("Fichier Excel enregistré") }
+                .onFailure { toast("Échec de l'export") }
+        }
+    }
+    return { ids, name -> pending = ids; launcher.launch("${fileName(name)}.xlsx") }
+}
+
+/** Import Excel : lit le fichier choisi et passe ses feuilles à [onSheets]. */
+@Composable
+private fun rememberExcelImport(toast: (String) -> Unit, onSheets: (List<Sheet>) -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            runCatching { Xlsx.read(readLimited(context, uri, Xlsx.MAX_FILE).inputStream()) }
+                .onSuccess { sheets ->
+                    if (sheets.isEmpty()) toast("Aucune carte trouvée : mets le recto en colonne A et le verso en colonne B.")
+                    else onSheets(sheets)
+                }
+                .onFailure { toast(it.message?.takeIf { m -> it is Xlsx.BadFile || m.contains("volumineux") } ?: "Impossible de lire ce fichier.") }
+        }
+    }
+    return {
+        launcher.launch(arrayOf(Xlsx.MIME, "application/vnd.ms-excel", "application/octet-stream", "application/zip"))
+    }
+}
+
+private fun plural(n: Int, word: String) = "$n $word${if (n > 1) "s" else ""}"
+
 // ---------- Liste des paquets ----------
 
 @Composable
-fun DecksScreen(onBack: () -> Unit, onOpenDeck: (Long) -> Unit, onOpenSettings: () -> Unit) {
+fun DecksScreen(onBack: () -> Unit, onOpenDeck: (Long) -> Unit, onOpenSettings: () -> Unit, onOpenNotif: () -> Unit) {
     val data by FlashcardStore.state.collectAsState()
     var adding by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var choosingExport by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    fun toast(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
+    val export = rememberExcelExport(::toast)
+    val importExcel = rememberExcelImport(::toast) { sheets ->
+        sheets.forEach { FlashcardStore.importDeck(it.name, it.rows) }
+        val cards = sheets.sumOf { it.rows.size }
+        toast("${plural(sheets.size, "paquet")} importé${if (sheets.size > 1) "s" else ""} (${plural(cards, "carte")})")
+    }
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Bar("Flashcards", onBack) {
+                IconButton(onClick = onOpenNotif) { Icon(Icons.Filled.Notifications, contentDescription = "Cartes en notification") }
                 IconButton(onClick = onOpenSettings) { Icon(Icons.Filled.Schedule, contentDescription = "Espacements") }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Plus") }
+                    if (menu) DropdownMenu(expanded = true, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Importer depuis Excel") }, onClick = { menu = false; importExcel() })
+                        DropdownMenuItem(
+                            text = { Text("Exporter en Excel") },
+                            enabled = data.decks.isNotEmpty(),
+                            onClick = { menu = false; choosingExport = true },
+                        )
+                    }
+                }
             }
         },
         floatingActionButton = {
@@ -155,6 +238,36 @@ fun DecksScreen(onBack: () -> Unit, onOpenDeck: (Long) -> Unit, onOpenSettings: 
             FlashcardStore.addDeck(it); adding = false
         }
     }
+    if (choosingExport) {
+        var chosen by remember { mutableStateOf(data.decks.map { it.id }.toSet()) }
+        AlertDialog(
+            onDismissRequest = { choosingExport = false },
+            title = { Text("Exporter en Excel") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Chaque paquet devient une feuille du fichier (colonne A : recto, colonne B : verso).", style = MaterialTheme.typography.bodySmall)
+                    data.decks.forEach { deck ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable {
+                            chosen = if (deck.id in chosen) chosen - deck.id else chosen + deck.id
+                        }) {
+                            Checkbox(checked = deck.id in chosen, onCheckedChange = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(deck.name)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = chosen.isNotEmpty(), onClick = {
+                    choosingExport = false
+                    val ids = data.decks.map { it.id }.filter { it in chosen }
+                    val name = if (ids.size == 1) data.decks.first { it.id == ids[0] }.name else "flashcards-ouranos"
+                    export(ids, name)
+                }) { Text("Exporter") }
+            },
+            dismissButton = { TextButton(onClick = { choosingExport = false }) { Text("Annuler") } },
+        )
+    }
 }
 
 // ---------- Un paquet et ses cartes ----------
@@ -171,12 +284,34 @@ fun DeckScreen(deckId: Long, onBack: () -> Unit, onReview: (all: Boolean) -> Uni
     var deleting by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Card?>(null) }
     var adding by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    fun toast(msg: String) { scope.launch { snackbar.showSnackbar(msg) } }
+    val export = rememberExcelExport(::toast)
+    val importExcel = rememberExcelImport(::toast) { sheets ->
+        val rows = sheets.flatMap { it.rows }
+        FlashcardStore.addCards(deckId, rows)
+        toast("${plural(rows.size, "carte")} ajoutée${if (rows.size > 1) "s" else ""}")
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Bar(deck.name, onBack) {
                 IconButton(onClick = { renaming = true }) { Icon(Icons.Filled.Edit, contentDescription = "Renommer") }
-                IconButton(onClick = { deleting = true }) { Icon(Icons.Filled.Delete, contentDescription = "Supprimer le paquet") }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Plus") }
+                    if (menu) DropdownMenu(expanded = true, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Exporter en Excel") }, onClick = { menu = false; export(listOf(deckId), deck.name) })
+                        DropdownMenuItem(text = { Text("Ajouter des cartes depuis Excel") }, onClick = { menu = false; importExcel() })
+                        DropdownMenuItem(
+                            text = { Text("Supprimer le paquet") },
+                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                            onClick = { menu = false; deleting = true },
+                        )
+                    }
+                }
             }
         },
         floatingActionButton = {

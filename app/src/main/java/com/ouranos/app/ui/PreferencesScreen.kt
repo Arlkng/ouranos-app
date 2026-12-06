@@ -19,6 +19,8 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Switch
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.ViewModule
@@ -113,6 +115,9 @@ fun PreferencesScreen(onBack: () -> Unit) {
                     onChange = { AppPrefs.setPrivateScreen(it) },
                 )
                 Spacer(Modifier.height(8.dp))
+                Text("Sauvegarde", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Glow)
+                BackupSection()
+                Spacer(Modifier.height(8.dp))
                 Text("Présentation des modules", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Glow)
                 ModuleLayout.entries.forEach { l ->
                     val icon = when (l) {
@@ -180,6 +185,151 @@ fun PreferencesScreen(onBack: () -> Unit) {
                     "La présentation ne change que la forme des modules : leurs couleurs et leur contenu restent les mêmes.",
                     style = MaterialTheme.typography.bodySmall, color = Color(0xFFDCD9FF),
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupSection() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var choosingExport by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var restoring by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<org.json.JSONObject?>(null) }
+    var exportIds by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Backup.parts.map { it.id }.toSet()) }
+    var message by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
+
+    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri: android.net.Uri? ->
+        if (uri != null) {
+            runCatching {
+                val text = Backup.create(context, exportIds)
+                context.contentResolver.openOutputStream(uri)!!.use { it.write(text.toByteArray()) }
+            }.onSuccess { message = "Sauvegarde enregistrée." }.onFailure { message = "La sauvegarde a échoué." }
+        }
+    }
+    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri: android.net.Uri? ->
+        if (uri != null) {
+            val backup = runCatching { Backup.parse(String(readLimited(context, uri, Backup.MAX_FILE), Charsets.UTF_8)) }.getOrNull()
+            if (backup == null || Backup.partsIn(backup).isEmpty()) message = "Ce fichier n'est pas une sauvegarde Ouranos."
+            else restoring = backup
+        }
+    }
+
+    SwitchlessCard(
+        icon = Icons.Filled.Save,
+        title = "Créer une sauvegarde",
+        subtitle = "Enregistre tout ou une partie des modules dans un fichier sur le téléphone",
+        onClick = { choosingExport = true },
+    )
+    SwitchlessCard(
+        icon = Icons.Filled.Restore,
+        title = "Restaurer une sauvegarde",
+        subtitle = "Remplace les données des modules choisis par celles du fichier",
+        onClick = { importLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) },
+    )
+    Text(
+        "Le fichier n'est pas chiffré : range-le dans un endroit sûr.",
+        style = MaterialTheme.typography.bodySmall, color = Color(0xFFDCD9FF),
+    )
+
+    if (choosingExport) {
+        PartsDialog(
+            title = "Créer une sauvegarde",
+            info = "Choisis les modules à sauvegarder.",
+            parts = Backup.parts,
+            confirm = "Enregistrer",
+            onDismiss = { choosingExport = false },
+        ) { ids ->
+            choosingExport = false
+            exportIds = ids
+            val suffix = if (ids.size == Backup.parts.size) "complete" else ids.joinToString("-")
+            exportLauncher.launch("ouranos-sauvegarde-$suffix-${java.time.LocalDate.now()}.json")
+        }
+    }
+    restoring?.let { backup ->
+        PartsDialog(
+            title = "Restaurer",
+            info = "Sauvegarde du ${backup.optString("createdAt").replace('T', ' ').take(16)}. " +
+                "Les données actuelles des modules cochés seront remplacées, puis l'appli redémarrera.",
+            parts = Backup.partsIn(backup),
+            confirm = "Restaurer",
+            onDismiss = { restoring = null },
+        ) { ids ->
+            restoring = null
+            runCatching { Backup.restore(context, backup, ids) }.onFailure { message = "La restauration a échoué." }
+        }
+    }
+    message?.let {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { message = null },
+            text = { Text(it) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { message = null }) { Text("OK") } },
+        )
+    }
+}
+
+@Composable
+private fun PartsDialog(
+    title: String,
+    info: String,
+    parts: List<BackupPart>,
+    confirm: String,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<String>) -> Unit,
+) {
+    var chosen by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(parts.map { it.id }.toSet()) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(info, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable {
+                    chosen = if (chosen.size == parts.size) emptySet() else parts.map { it.id }.toSet()
+                }) {
+                    androidx.compose.material3.Checkbox(checked = chosen.size == parts.size, onCheckedChange = null)
+                    Spacer(Modifier.size(8.dp))
+                    Text("Tout", fontWeight = FontWeight.SemiBold)
+                }
+                parts.forEach { p ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable {
+                        chosen = if (p.id in chosen) chosen - p.id else chosen + p.id
+                    }) {
+                        androidx.compose.material3.Checkbox(checked = p.id in chosen, onCheckedChange = null)
+                        Spacer(Modifier.size(8.dp))
+                        Text(p.label)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(enabled = chosen.isNotEmpty(), onClick = { onConfirm(chosen) }) { Text(confirm) }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Annuler") } },
+    )
+}
+
+@Composable
+private fun SwitchlessCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f), contentColor = Color.White),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(28.dp))
+            Spacer(Modifier.size(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFFDCD9FF))
             }
         }
     }

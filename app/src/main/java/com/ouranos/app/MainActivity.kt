@@ -49,6 +49,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         FlashcardStore.init(this)
+        com.ouranos.app.flashcards.FlashNotif.ensureScheduled(this)
         NotesStore.init(this)
         RecentModules.init(this)
         AppPrefs.init(this)
