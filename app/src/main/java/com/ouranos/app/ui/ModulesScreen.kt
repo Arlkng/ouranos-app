@@ -22,6 +22,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.layout.LocalPinnableContainer
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.isActive
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -134,13 +143,30 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
     val bounds = remember { mutableStateMapOf<String, Rect>() }
     var dragKey by remember { mutableStateOf<String?>(null) }
     var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    // Centre de la tuile au début du glisser, et distance défilée depuis.
+    var dragStart by remember { mutableStateOf(Offset.Zero) }
+    var scrolled by remember { mutableFloatStateOf(0f) }
+    var gridBounds by remember { mutableStateOf(Rect.Zero) }
+    val gridState = rememberLazyGridState()
+    val edgePx = with(LocalDensity.current) { 96.dp.toPx() }
     var menuKey by remember { mutableStateOf<String?>(null) }
     val haptic = LocalHapticFeedback.current
 
-    val hoverKey: String? = dragKey?.let { k ->
-        bounds[k]?.let { r ->
-            val center = r.center + dragOffset
-            layout.items.map { it.key }.firstOrNull { it != k && bounds[it]?.contains(center) == true }
+    val hoverKey: String? = dragKey?.let { k -> hoverKeyFor(k, dragStart + dragOffset, bounds, layout) }
+
+    // Défilement automatique quand la tuile glissée approche du haut ou du bas de la liste.
+    LaunchedEffect(dragKey) {
+        if (dragKey == null) return@LaunchedEffect
+        while (isActive) {
+            val y = dragStart.y + dragOffset.y
+            val speed = when {
+                gridBounds.height <= 0f -> 0f
+                y < gridBounds.top + edgePx -> -30f * ((gridBounds.top + edgePx - y) / edgePx).coerceIn(0.15f, 1f)
+                y > gridBounds.bottom - edgePx -> 30f * ((y - (gridBounds.bottom - edgePx)) / edgePx).coerceIn(0.15f, 1f)
+                else -> 0f
+            }
+            if (speed != 0f) scrolled += gridState.scrollBy(speed)
+            withFrameNanos { }
         }
     }
 
@@ -199,9 +225,18 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                 return@Scaffold
             }
 
-            ModuleGrid(Modifier.padding(padding)) {
+            ModuleGrid(
+                Modifier.padding(padding).onGloballyPositioned { gridBounds = it.boundsInRoot() },
+                state = gridState,
+            ) {
                 items(layout.sortedItems(), key = { it.key }) { item ->
                     val dragging = dragKey == item.key
+                    // Garde la tuile glissée en vie même si elle sort de l'écran pendant le défilement.
+                    val pinnable = LocalPinnableContainer.current
+                    DisposableEffect(dragging) {
+                        val handle = if (dragging) pinnable?.pin() else null
+                        onDispose { handle?.release() }
+                    }
                     Box(
                         Modifier
                             .zIndex(if (dragging) 1f else 0f)
@@ -212,6 +247,8 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                                     onDragStart = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         moved = 0f
+                                        dragStart = bounds[item.key]?.center ?: Offset.Zero
+                                        scrolled = 0f
                                         dragKey = item.key
                                         dragOffset = Offset.Zero
                                     },
@@ -221,7 +258,7 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                                         dragOffset += amount
                                     },
                                     onDragEnd = {
-                                        val target = hoverKeyFor(item.key, dragOffset, bounds, layout)
+                                        val target = hoverKeyFor(item.key, dragStart + dragOffset, bounds, layout)
                                         if (moved < 24f) {
                                             menuKey = item.key // appui long sans déplacement : menu
                                         } else if (target != null) {
@@ -236,7 +273,7 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                             .graphicsLayer {
                                 if (dragging) {
                                     translationX = dragOffset.x
-                                    translationY = dragOffset.y
+                                    translationY = dragOffset.y + scrolled
                                     scaleX = 1.08f
                                     scaleY = 1.08f
                                     alpha = 0.9f
@@ -364,9 +401,7 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
     }
 }
 
-private fun hoverKeyFor(key: String, offset: Offset, bounds: Map<String, Rect>, layout: ModulesLayout): String? {
-    val r = bounds[key] ?: return null
-    val center = r.center + offset
+private fun hoverKeyFor(key: String, center: Offset, bounds: Map<String, Rect>, layout: ModulesLayout): String? {
     return layout.items.map { it.key }.firstOrNull { it != key && bounds[it]?.contains(center) == true }
 }
 
@@ -374,12 +409,14 @@ private fun hoverKeyFor(key: String, offset: Offset, bounds: Map<String, Rect>, 
 private fun ModuleGrid(
     modifier: Modifier = Modifier,
     padding: PaddingValues = PaddingValues(16.dp),
+    state: androidx.compose.foundation.lazy.grid.LazyGridState = rememberLazyGridState(),
     content: androidx.compose.foundation.lazy.grid.LazyGridScope.() -> Unit,
 ) {
     val layout = LocalModuleStyle.current.layout
     val gap = if (layout == ModuleLayout.GRID) 16.dp else 10.dp
     LazyVerticalGrid(
         columns = GridCells.Fixed(layout.columns),
+        state = state,
         modifier = modifier.fillMaxWidth(),
         contentPadding = padding,
         horizontalArrangement = Arrangement.spacedBy(gap),
