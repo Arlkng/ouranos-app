@@ -285,7 +285,7 @@ private fun ChronoScreen(onCancel: () -> Unit) {
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     if (finished) {
-                        Text("Terminé !", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
+                        Text("Terminé !", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = WorkColor)
                     } else {
                         Text(phase!!.kind.label, style = MaterialTheme.typography.titleLarge, color = color, fontWeight = FontWeight.SemiBold)
                         Text(
@@ -294,12 +294,13 @@ private fun ChronoScreen(onCancel: () -> Unit) {
                             fontWeight = FontWeight.Bold,
                             color = color,
                         )
-                        Text("Série ${phase.series}/${phase.seriesCount}", style = MaterialTheme.typography.titleMedium)
-                        Text("Cycle ${phase.cycle}/${phase.cycleCount}", style = MaterialTheme.typography.titleMedium)
+                        Text("Série ${phase.series}/${phase.seriesCount}", style = MaterialTheme.typography.titleMedium, color = color)
+                        Text("Cycle ${phase.cycle}/${phase.cycleCount}", style = MaterialTheme.typography.titleMedium, color = color)
                         Spacer(Modifier.height(8.dp))
                         Text(
                             "Total restant ${mmss(ceil(totalRemainingMs / 1000.0).toInt())}",
                             style = MaterialTheme.typography.bodyLarge,
+                            color = color,
                         )
                     }
                 }

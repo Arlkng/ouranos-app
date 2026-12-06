@@ -415,7 +415,7 @@ internal fun TileLabel(name: String, icon: @Composable () -> Unit) {
         return
     }
     Column(
-        modifier = Modifier.fillMaxSize().padding(12.dp),
+        modifier = Modifier.fillMaxSize().padding(if (layout == ModuleLayout.COMPACT) 6.dp else 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -433,11 +433,18 @@ internal fun TileLabel(name: String, icon: @Composable () -> Unit) {
 @Composable
 private fun GroupIcons(moduleIds: List<String>, tint: Color) {
     val icons = moduleIds.mapNotNull { moduleById(it)?.icon }.take(4)
+    // Aperçu plus petit dans les présentations serrées, pour laisser la place au titre.
+    val iconSize = when (LocalModuleStyle.current.layout) {
+        ModuleLayout.GRID -> 22.dp
+        ModuleLayout.CARDS -> 20.dp
+        ModuleLayout.COMPACT -> 13.dp
+        ModuleLayout.LIST -> 11.dp
+    }
     Surface(shape = RoundedCornerShape(14.dp), color = tint.copy(alpha = 0.15f)) {
-        Column(Modifier.padding(6.dp)) {
+        Column(Modifier.padding(if (iconSize < 20.dp) 4.dp else 6.dp)) {
             icons.chunked(2).forEach { row ->
                 Row {
-                    row.forEach { Icon(it, contentDescription = null, modifier = Modifier.padding(2.dp).size(22.dp), tint = tint) }
+                    row.forEach { Icon(it, contentDescription = null, modifier = Modifier.padding(1.dp).size(iconSize), tint = tint) }
                 }
             }
         }

@@ -19,7 +19,12 @@ enum class TileShape(val label: String, val radius: Int) {
     SOFT("Très arrondies", 30),
 }
 
-data class ModuleStyle(val layout: ModuleLayout = ModuleLayout.GRID, val shape: TileShape = TileShape.ROUNDED)
+data class ModuleStyle(
+    val layout: ModuleLayout = ModuleLayout.GRID,
+    val shape: TileShape = TileShape.ROUNDED,
+    /** Mode sombre : fonds presque noirs au lieu du dégradé bleu-violet. */
+    val dark: Boolean = false,
+)
 
 val LocalModuleStyle = staticCompositionLocalOf { ModuleStyle() }
 
@@ -36,13 +41,15 @@ object AppPrefs {
         _style.value = ModuleStyle(
             runCatching { ModuleLayout.valueOf(p.getString("layout", null)!!) }.getOrDefault(ModuleLayout.GRID),
             runCatching { TileShape.valueOf(p.getString("shape", null)!!) }.getOrDefault(TileShape.ROUNDED),
+            p.getBoolean("dark", false),
         )
     }
 
     fun setLayout(l: ModuleLayout) { _style.value = _style.value.copy(layout = l); save() }
     fun setShape(s: TileShape) { _style.value = _style.value.copy(shape = s); save() }
+    fun setDark(d: Boolean) { _style.value = _style.value.copy(dark = d); save() }
 
     private fun save() {
-        prefs?.edit()?.putString("layout", _style.value.layout.name)?.putString("shape", _style.value.shape.name)?.apply()
+        prefs?.edit()?.putString("layout", _style.value.layout.name)?.putString("shape", _style.value.shape.name)?.putBoolean("dark", _style.value.dark)?.apply()
     }
 }

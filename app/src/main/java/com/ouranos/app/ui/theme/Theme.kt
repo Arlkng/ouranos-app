@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -40,15 +41,31 @@ private val OuranosColors = darkColorScheme(
     outlineVariant = Color(0xFF3E3D8A),
 )
 
+// Mode sombre : mêmes accents, fonds presque noirs.
+private val OuranosDarkColors = OuranosColors.copy(
+    background = Color(0xFF050611),
+    surface = Color(0xFF0D0E1C),
+    surfaceVariant = Color(0xFF1B1C30),
+    surfaceContainer = Color(0xFF111226),
+    surfaceContainerHigh = Color(0xFF17182E),
+    surfaceContainerHighest = Color(0xFF1D1E36),
+    surfaceContainerLow = Color(0xFF0B0C1C),
+    surfaceContainerLowest = Color(0xFF050611),
+    primaryContainer = Color(0xFF2E1F73),
+)
+
 @Composable
 fun OuranosTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = OuranosColors, content = content)
+    val dark = com.ouranos.app.ui.AppPrefs.style.collectAsState().value.dark
+    MaterialTheme(colorScheme = if (dark) OuranosDarkColors else OuranosColors, content = content)
 }
 
 /** Fond dégradé de l'icône, utilisé derrière les écrans. */
 val SkyGradient = Brush.linearGradient(listOf(NightBlue, Indigo, Violet))
+val NightGradient = Brush.linearGradient(listOf(Color(0xFF03040C), Color(0xFF0A0A1F), Color(0xFF1A0E3A)))
 
 @Composable
 fun SkyBackground(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize().background(SkyGradient)) { content() }
+    val dark = com.ouranos.app.ui.AppPrefs.style.collectAsState().value.dark
+    Box(Modifier.fillMaxSize().background(if (dark) NightGradient else SkyGradient)) { content() }
 }

@@ -15,7 +15,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material3.Switch
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material3.Card
@@ -64,6 +66,22 @@ fun PreferencesScreen(onBack: () -> Unit) {
                 Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                Text("Apparence", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Glow)
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f), contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth().clickable { AppPrefs.setDark(!style.dark) },
+                ) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.DarkMode, contentDescription = null, modifier = Modifier.size(28.dp))
+                        Spacer(Modifier.size(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Mode sombre", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                            Text("Fonds presque noirs à la place du dégradé bleu-violet", style = MaterialTheme.typography.bodySmall, color = Color(0xFFDCD9FF))
+                        }
+                        Switch(checked = style.dark, onCheckedChange = { AppPrefs.setDark(it) })
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 Text("Présentation des modules", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Glow)
                 ModuleLayout.entries.forEach { l ->
                     val icon = when (l) {
@@ -79,7 +97,10 @@ fun PreferencesScreen(onBack: () -> Unit) {
                         ModuleLayout.CARDS -> "Une large carte par module"
                     }
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                            contentColor = Color.White,
+                        ),
                         modifier = Modifier.fillMaxWidth().clickable { AppPrefs.setLayout(l) },
                     ) {
                         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -87,8 +108,8 @@ fun PreferencesScreen(onBack: () -> Unit) {
                             Icon(icon, contentDescription = null, modifier = Modifier.size(28.dp))
                             Spacer(Modifier.size(12.dp))
                             Column {
-                                Text(l.label, style = MaterialTheme.typography.titleSmall)
-                                Text(description, style = MaterialTheme.typography.bodySmall)
+                                Text(l.label, style = MaterialTheme.typography.titleSmall, color = Color.White)
+                                Text(description, style = MaterialTheme.typography.bodySmall, color = Color(0xFFDCD9FF))
                             }
                         }
                     }
@@ -124,7 +145,10 @@ fun PreferencesScreen(onBack: () -> Unit) {
                         }
                     }
                 }
-                Text("Les couleurs, le fond et le contenu ne changent pas : seule la forme est modifiée.", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "La présentation ne change que la forme des modules : leurs couleurs et leur contenu restent les mêmes.",
+                    style = MaterialTheme.typography.bodySmall, color = Color(0xFFDCD9FF),
+                )
             }
         }
     }
