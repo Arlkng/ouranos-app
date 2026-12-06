@@ -96,6 +96,15 @@ object RepCountStore {
         return id
     }
 
+    /** Renomme un exercice (et peut le changer de groupe). Séances, routines et statistiques le retrouvent par son identifiant. */
+    fun editExercise(id: Long, name: String, categoryId: Long) = update { d ->
+        d.copy(exercises = d.exercises.map { if (it.id == id) it.copy(name = name.trim(), categoryId = categoryId) else it })
+    }
+
+    fun renameCategory(id: Long, name: String) = update { d ->
+        d.copy(categories = d.categories.map { if (it.id == id) it.copy(name = name.trim()) else it })
+    }
+
     /** Supprime des exercices, et leurs séries dans les séances et routines. */
     fun deleteExercises(ids: Set<Long>) = update { d ->
         d.copy(

@@ -3,6 +3,9 @@ package com.ouranos.app.repcount
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -75,6 +78,8 @@ fun ExercisePickerScreen(
     var plusMenu by remember { mutableStateOf(false) }
     var newExercise by remember { mutableStateOf(false) }
     var newGroup by remember { mutableStateOf(false) }
+    var editingEx by remember { mutableStateOf<Exercise?>(null) }
+    var editingCat by remember { mutableStateOf<Category?>(null) }
 
     Scaffold(
         topBar = {
@@ -131,7 +136,14 @@ fun ExercisePickerScreen(
                                 onCheckedChange = { chosenGroups = if (it) chosenGroups + cat.id else chosenGroups - cat.id },
                             )
                         }) else null,
-                        trailingContent = { Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null) },
+                        trailingContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (manage) IconButton(onClick = { editingCat = cat }) {
+                                    Icon(Icons.Filled.Edit, contentDescription = "Renommer le groupe")
+                                }
+                                Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null)
+                            }
+                        },
                         modifier = Modifier.clickable { openGroups = if (cat.id in openGroups) openGroups - cat.id else openGroups + cat.id },
                     )
                     HorizontalDivider()
@@ -145,7 +157,14 @@ fun ExercisePickerScreen(
                     ListItem(
                         headlineContent = { Text(ex.name) },
                         supportingContent = if (ex.id in alreadyIn) ({ Text("Déjà dans la liste") }) else null,
-                        trailingContent = { Checkbox(checked = isChosen || cat.id in chosenGroups, onCheckedChange = null) },
+                        trailingContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (manage) IconButton(onClick = { editingEx = ex }) {
+                                    Icon(Icons.Filled.Edit, contentDescription = "Renommer l'exercice")
+                                }
+                                Checkbox(checked = isChosen || cat.id in chosenGroups, onCheckedChange = null)
+                            }
+                        },
                         modifier = Modifier.padding(start = 16.dp).clickable { chosen = if (isChosen) chosen - ex.id else chosen + ex.id },
                     )
                 }
@@ -178,6 +197,63 @@ fun ExercisePickerScreen(
                 }) { Text("Valider") }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Annuler") } },
+        )
+    }
+
+    editingCat?.let { cat ->
+        var name by rememberSaveable(cat.id) { mutableStateOf(cat.name) }
+        AlertDialog(
+            onDismissRequest = { editingCat = null },
+            title = { Text("Renommer le groupe") },
+            text = { OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nom du groupe") }, singleLine = true) },
+            confirmButton = {
+                TextButton(enabled = name.isNotBlank(), onClick = { RepCountStore.renameCategory(cat.id, name); editingCat = null }) { Text("Enregistrer") }
+            },
+            dismissButton = { TextButton(onClick = { editingCat = null }) { Text("Annuler") } },
+        )
+    }
+
+    editingEx?.let { ex ->
+        var name by rememberSaveable(ex.id) { mutableStateOf(ex.name) }
+        var catId by rememberSaveable(ex.id) { mutableStateOf(ex.categoryId) }
+        var expanded by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { editingEx = null },
+            title = { Text("Modifier l'exercice") },
+            text = {
+                Column {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nom") }, singleLine = true)
+                    Spacer(Modifier.height(12.dp))
+                    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+                        OutlinedTextField(
+                            value = data.category(catId)?.name ?: "Choisir un groupe",
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Groupe") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable),
+                        )
+                        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            data.categories.sortedWith(compareBy(order) { it.name }).forEach { c ->
+                                DropdownMenuItem(text = { Text(c.name) }, onClick = { catId = c.id; expanded = false })
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Le nouveau nom s'applique partout : séances passées, routines et statistiques sont conservées.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = name.isNotBlank() && data.category(catId) != null, onClick = {
+                    RepCountStore.editExercise(ex.id, name, catId)
+                    if (catId !in openGroups) openGroups = openGroups + catId
+                    editingEx = null
+                }) { Text("Enregistrer") }
+            },
+            dismissButton = { TextButton(onClick = { editingEx = null }) { Text("Annuler") } },
         )
     }
 
