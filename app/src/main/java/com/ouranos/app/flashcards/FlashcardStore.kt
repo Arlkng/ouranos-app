@@ -40,7 +40,7 @@ data class FlashcardData(
         cards.filter { (deckId == null || it.deckId == deckId) && it.dueAt <= now }.sortedBy { it.dueAt }
 }
 
-val DEFAULT_INTERVALS = listOf(10L, 24L * 60, 3L * 24 * 60, 7L * 24 * 60, 30L * 24 * 60).map { Interval(it) }
+val DEFAULT_INTERVALS = listOf(1L, 10L, 24L * 60, 3L * 24 * 60, 7L * 24 * 60, 30L * 24 * 60).map { Interval(it) }
 
 /**
  * Toutes les fiches sont stockées dans un fichier JSON sur le téléphone.
@@ -119,7 +119,7 @@ object FlashcardStore {
         update { it.copy(intervals = intervals.distinct().sortedBy { i -> i.minutes }) }
 
     private fun serialize(d: FlashcardData): String = JSONObject().apply {
-        put("version", 1)
+        put("version", 2)
         put("decks", JSONArray().apply {
             d.decks.forEach { put(JSONObject().put("id", it.id).put("name", it.name)) }
         })
@@ -146,7 +146,10 @@ object FlashcardStore {
                 Card(it.getLong("id"), it.getLong("deckId"), it.getString("front"), it.getString("back"), it.getLong("dueAt"))
             },
             intervals = if (intervals == null || intervals.length() == 0) DEFAULT_INTERVALS
-            else (0 until intervals.length()).map { Interval(intervals.getLong(it)) },
+            else (0 until intervals.length()).map { Interval(intervals.getLong(it)) }.let { list ->
+                // Version 2 : ajout du bouton « 1 min » aux réglages existants.
+                if (o.optInt("version", 1) < 2) (list + Interval(1L)).distinct().sortedBy { it.minutes } else list
+            },
         )
     }
 }
