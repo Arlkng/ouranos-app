@@ -7,6 +7,7 @@ import androidx.compose.material.icons.filled.Grain
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.FitnessCenter
+import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -22,6 +23,7 @@ import com.ouranos.app.calc.PressionArterielleMoyenne
 import com.ouranos.app.calc.TrouAnioniquePlasmatique
 import com.ouranos.app.calc.TrouAnioniqueUrinaire
 import com.ouranos.app.beeper.BeeperModule
+import com.ouranos.app.dice.DiceModule
 import com.ouranos.app.repcount.RepCountModule
 import com.ouranos.app.conversion.ConversionModule
 import com.ouranos.app.ira.IraModule
@@ -59,6 +61,7 @@ val allModules: List<AppModule> = listOf(
     calcModule("calcemie-corrigee", "Calcémie corrigée", "Albumine ou protides", Icons.Filled.Biotech, CalcemieCorrigee),
     AppModule("beeper", "Beeper", "Chrono travail / repos", Icons.Filled.Timer, screen = { onBack -> BeeperModule(onExit = onBack) }),
     AppModule("repcount", "RepCount", "Journal d'entraînement", Icons.Filled.FitnessCenter, screen = { onBack -> RepCountModule(onExit = onBack) }),
+    AppModule("de", "Dé", "Nombre au hasard entre 2 valeurs", Icons.Filled.Casino, screen = { onBack -> DiceModule(onExit = onBack) }),
     AppModule("conversion", "Conversion", "Glycémie et unités usuelles", Icons.Filled.SwapHoriz, screen = { onBack -> ConversionModule(onExit = onBack) }),
     calcModule("pam", "PAM", "Pression artérielle moyenne", Icons.Filled.MonitorHeart, PressionArterielleMoyenne),
 )
