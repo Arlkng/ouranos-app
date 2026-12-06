@@ -7,6 +7,7 @@ import androidx.compose.material.icons.filled.Grain
 import androidx.compose.material.icons.filled.MonitorHeart
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -18,6 +19,7 @@ import com.ouranos.app.calc.NatremieCorrigee
 import com.ouranos.app.calc.PressionArterielleMoyenne
 import com.ouranos.app.calc.TrouAnioniquePlasmatique
 import com.ouranos.app.calc.TrouAnioniqueUrinaire
+import com.ouranos.app.conversion.ConversionModule
 import com.ouranos.app.ira.IraModule
 
 /**
@@ -51,6 +53,7 @@ val allModules: List<AppModule> = listOf(
     calcModule("trou-anionique-urinaire", "Trou anionique urinaire", "(Na + K) − Cl urinaires", Icons.Filled.Science, TrouAnioniqueUrinaire),
     calcModule("natremie-corrigee", "Natrémie corrigée", "Protides, glycémie, triglycérides", Icons.Filled.Grain, NatremieCorrigee),
     calcModule("calcemie-corrigee", "Calcémie corrigée", "Albumine ou protides", Icons.Filled.Biotech, CalcemieCorrigee),
+    AppModule("conversion", "Conversion", "Glycémie et unités usuelles", Icons.Filled.SwapHoriz, screen = { onBack -> ConversionModule(onExit = onBack) }),
     calcModule("pam", "PAM", "Pression artérielle moyenne", Icons.Filled.MonitorHeart, PressionArterielleMoyenne),
 )
 
