@@ -1,3 +1,5 @@
 <resources>
-    <style name="Theme.Ouranos" parent="android:Theme.Material.NoActionBar" />
+    <style name="Theme.Ouranos" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF0B1250</item>
+    </style>
 </resources>
