@@ -292,6 +292,7 @@ private fun ChronoScreen(onCancel: () -> Unit) {
                             mmss(ceil(phaseRemainingMs / 1000.0).toInt()),
                             fontSize = 72.sp,
                             fontWeight = FontWeight.Bold,
+                            color = color,
                         )
                         Text("Série ${phase.series}/${phase.seriesCount}", style = MaterialTheme.typography.titleMedium)
                         Text("Cycle ${phase.cycle}/${phase.cycleCount}", style = MaterialTheme.typography.titleMedium)
