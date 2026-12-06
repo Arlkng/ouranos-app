@@ -2,6 +2,9 @@ package com.ouranos.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -141,10 +144,14 @@ fun OuranosApp() {
         Box(Modifier.fillMaxSize()) {
         NavHost(navController = nav, startDestination = "home") {
             composable("home") {
-                HomeScreen(onMenu = openMenu, onModules = { goTo("modules") })
+                HomeScreen(
+                    onMenu = openMenu,
+                    onModules = { goTo("modules") },
+                    onOpenModule = { id -> RecentModules.opened(id); nav.navigate("module/$id") },
+                )
             }
             composable("modules") {
-                ModulesScreen(onMenu = openMenu, onOpen = { nav.navigate("module/${it.id}") })
+                ModulesScreen(onMenu = openMenu, onOpen = { RecentModules.opened(it.id); nav.navigate("module/${it.id}") })
             }
             composable("notes") {
                 NotesSection(onMenu = openMenu)
@@ -206,7 +213,9 @@ internal fun SkyTopBar(onMenu: () -> Unit, title: String = "Ouranos", actions: @
 }
 
 @Composable
-fun HomeScreen(onMenu: () -> Unit, onModules: () -> Unit) {
+fun HomeScreen(onMenu: () -> Unit, onModules: () -> Unit, onOpenModule: (String) -> Unit) {
+    val recent by RecentModules.ids.collectAsState()
+    val layout by ModulesLayoutStore.state.collectAsState()
     var showAbout by rememberSaveable { mutableStateOf(false) }
     if (showAbout) AboutDialog(onDismiss = { showAbout = false })
     SkyBackground {
@@ -236,6 +245,41 @@ fun HomeScreen(onMenu: () -> Unit, onModules: () -> Unit) {
                     Icon(Icons.Filled.Apps, contentDescription = null)
                     Spacer(Modifier.size(8.dp))
                     Text("Voir les modules")
+                }
+                val recentModules = recent.mapNotNull { id -> allModules.find { it.id == id } }
+                if (recentModules.isNotEmpty()) {
+                    Spacer(Modifier.height(32.dp))
+                    Text("Ouverts récemment", style = MaterialTheme.typography.titleSmall, color = Glow)
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        recentModules.forEach { m ->
+                            val bg = layout.colors["m:${m.id}"]?.let { Color(it.toInt()) } ?: TileGray
+                            val fg = if (bg.luminance() > 0.45f) Color(0xFF15183F) else Color.White
+                            Card(
+                                onClick = { onOpenModule(m.id) },
+                                colors = CardDefaults.cardColors(containerColor = bg, contentColor = fg),
+                                modifier = Modifier.weight(1f).aspectRatio(1f),
+                            ) {
+                                Column(
+                                    Modifier.fillMaxSize().padding(8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                ) {
+                                    Icon(m.icon, contentDescription = null, tint = fg, modifier = Modifier.size(32.dp))
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        layout.names[m.id] ?: m.title,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        // Garde des tuiles de même taille s'il y en a moins de 3.
+                        repeat(3 - recentModules.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
             }
         }

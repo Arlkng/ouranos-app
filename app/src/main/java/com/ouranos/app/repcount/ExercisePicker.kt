@@ -69,7 +69,7 @@ fun ExercisePickerScreen(
     val data by RepCountStore.state.collectAsState()
     var chosen by remember { mutableStateOf(listOf<Long>()) }
     var chosenGroups by remember { mutableStateOf(setOf<Long>()) }
-    var expanded by remember { mutableStateOf(listOf<Long>()) }
+    var openGroups by remember { mutableStateOf(listOf<Long>()) }
     var confirmDelete by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var plusMenu by remember { mutableStateOf(false) }
@@ -119,7 +119,7 @@ fun ExercisePickerScreen(
                     .sortedWith(compareBy(order) { it.name })
                 if (list.isEmpty() && q.isNotEmpty()) return@forEach
                 // En recherche, les groupes qui correspondent s'ouvrent tout seuls.
-                val open = q.isNotEmpty() || cat.id in expanded
+                val open = q.isNotEmpty() || cat.id in openGroups
                 val total = data.exercises.count { it.categoryId == cat.id }
                 item(key = "c${cat.id}") {
                     ListItem(
@@ -132,7 +132,7 @@ fun ExercisePickerScreen(
                             )
                         }) else null,
                         trailingContent = { Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null) },
-                        modifier = Modifier.clickable { expanded = if (cat.id in expanded) expanded - cat.id else expanded + cat.id },
+                        modifier = Modifier.clickable { openGroups = if (cat.id in openGroups) openGroups - cat.id else openGroups + cat.id },
                     )
                     HorizontalDivider()
                 }
@@ -225,7 +225,7 @@ fun ExercisePickerScreen(
                 TextButton(enabled = name.isNotBlank() && data.category(catId) != null, onClick = {
                     val id = RepCountStore.addExercise(name, catId)
                     if (!manage) chosen = chosen + id
-                    if (catId !in expanded) expanded = expanded + catId
+                    if (catId !in openGroups) openGroups = openGroups + catId
                     newExercise = false
                 }) { Text("Ajouter") }
             },
