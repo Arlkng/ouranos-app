@@ -70,6 +70,7 @@ import com.ouranos.app.AppModule
 import com.ouranos.app.allModules
 import com.ouranos.app.ui.theme.Glow
 import com.ouranos.app.ui.theme.NightBlue
+import com.ouranos.app.ui.theme.SkyBackground
 
 /** Fond des tuiles de la page Modules. */
 val TileGray = Color(0xFFA3A3A3)
