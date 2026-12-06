@@ -4,7 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
-import com.ouranos.app.ui.ComingSoonScreen
+import com.ouranos.app.flashcards.FlashcardsModule
 
 /**
  * Un module = une tuile sur l'écran d'accueil.
@@ -24,6 +24,6 @@ val allModules: List<AppModule> = listOf(
         title = "Flashcards",
         description = "Réviser ses fiches",
         icon = Icons.Filled.Style,
-        screen = { onBack -> ComingSoonScreen(title = "Flashcards", onBack = onBack) },
+        screen = { onBack -> FlashcardsModule(onExit = onBack) },
     ),
 )
