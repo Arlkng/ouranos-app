@@ -44,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -117,6 +118,12 @@ private sealed interface RenameTarget {
 
 @Composable
 fun ModulesScreen(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
+    val style by AppPrefs.style.collectAsState()
+    CompositionLocalProvider(LocalModuleStyle provides style) { ModulesContent(onMenu, onOpen) }
+}
+
+@Composable
+private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
     val layout by ModulesLayoutStore.state.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     var openGroupId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -243,7 +250,7 @@ fun ModulesScreen(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                                 val bg = layout.colorOf(item.key)
                                 TileCard(highlighted, bg, onClick = { onOpen(m) }) {
                                     TileLabel(layout.nameOf(m)) {
-                                        Icon(m.icon, contentDescription = null, modifier = Modifier.size(48.dp), tint = contentFor(bg))
+                                        Icon(m.icon, contentDescription = null, modifier = Modifier.size(LocalModuleStyle.current.layout.iconSize.dp), tint = contentFor(bg))
                                     }
                                 }
                                 if (menuKey == item.key) DropdownMenu(expanded = true, onDismissRequest = { menuKey = null }) {
@@ -369,35 +376,56 @@ private fun ModuleGrid(
     padding: PaddingValues = PaddingValues(16.dp),
     content: androidx.compose.foundation.lazy.grid.LazyGridScope.() -> Unit,
 ) {
+    val layout = LocalModuleStyle.current.layout
+    val gap = if (layout == ModuleLayout.GRID) 16.dp else 10.dp
     LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
+        columns = GridCells.Fixed(layout.columns),
         modifier = modifier.fillMaxWidth(),
         contentPadding = padding,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(gap),
+        verticalArrangement = Arrangement.spacedBy(gap),
         content = content,
     )
 }
 
 @Composable
-private fun TileCard(highlighted: Boolean, color: Color, onClick: () -> Unit, content: @Composable () -> Unit) {
+internal fun TileCard(highlighted: Boolean, color: Color, onClick: () -> Unit, content: @Composable () -> Unit) {
+    val style = LocalModuleStyle.current
     Card(
-        modifier = Modifier.fillMaxWidth().aspectRatio(1f).scale(if (highlighted) 1.06f else 1f).clickable(onClick = onClick),
+        shape = RoundedCornerShape(style.shape.radius.dp),
+        modifier = Modifier.fillMaxWidth().aspectRatio(style.layout.aspect).scale(if (highlighted) 1.06f else 1f).clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = color, contentColor = contentFor(color)),
         border = if (highlighted) BorderStroke(3.dp, Glow) else null,
     ) { content() }
 }
 
 @Composable
-private fun TileLabel(name: String, icon: @Composable () -> Unit) {
+internal fun TileLabel(name: String, icon: @Composable () -> Unit) {
+    val layout = LocalModuleStyle.current.layout
+    if (layout.row) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            icon()
+            Spacer(Modifier.size(16.dp))
+            Text(
+                name,
+                style = if (layout == ModuleLayout.CARDS) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        return
+    }
     Column(
         modifier = Modifier.fillMaxSize().padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         icon()
-        Spacer(Modifier.height(10.dp))
-        Text(name, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(if (layout == ModuleLayout.COMPACT) 6.dp else 10.dp))
+        Text(
+            name,
+            style = if (layout == ModuleLayout.COMPACT) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -430,13 +458,14 @@ private fun SimpleModuleTile(
     val haptic = LocalHapticFeedback.current
     Box {
         Card(
-            modifier = Modifier.fillMaxWidth().aspectRatio(1f).combinedClickable(
+            shape = RoundedCornerShape(LocalModuleStyle.current.shape.radius.dp),
+            modifier = Modifier.fillMaxWidth().aspectRatio(LocalModuleStyle.current.layout.aspect).combinedClickable(
                 onClick = onClick,
                 onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); expanded = true },
             ),
             colors = CardDefaults.cardColors(containerColor = color, contentColor = contentFor(color)),
         ) {
-            TileLabel(name) { Icon(module.icon, contentDescription = null, modifier = Modifier.size(48.dp), tint = contentFor(color)) }
+            TileLabel(name) { Icon(module.icon, contentDescription = null, modifier = Modifier.size(LocalModuleStyle.current.layout.iconSize.dp), tint = contentFor(color)) }
         }
         if (expanded) DropdownMenu(expanded = true, onDismissRequest = { expanded = false }) { menu { expanded = false } }
     }

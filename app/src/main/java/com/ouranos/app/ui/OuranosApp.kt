@@ -35,6 +35,10 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.remember
@@ -148,7 +152,11 @@ fun OuranosApp() {
                     onMenu = openMenu,
                     onModules = { goTo("modules") },
                     onOpenModule = { id -> RecentModules.opened(id); nav.navigate("module/$id") },
+                    onPreferences = { nav.navigate("preferences") },
                 )
+            }
+            composable("preferences") {
+                PreferencesScreen(onBack = { nav.popBackStack() })
             }
             composable("modules") {
                 ModulesScreen(onMenu = openMenu, onOpen = { RecentModules.opened(it.id); nav.navigate("module/${it.id}") })
@@ -213,7 +221,8 @@ internal fun SkyTopBar(onMenu: () -> Unit, title: String = "Ouranos", actions: @
 }
 
 @Composable
-fun HomeScreen(onMenu: () -> Unit, onModules: () -> Unit, onOpenModule: (String) -> Unit) {
+fun HomeScreen(onMenu: () -> Unit, onModules: () -> Unit, onOpenModule: (String) -> Unit, onPreferences: () -> Unit) {
+    var topMenu by remember { mutableStateOf(false) }
     val recent by RecentModules.ids.collectAsState()
     val layout by ModulesLayoutStore.state.collectAsState()
     var showAbout by rememberSaveable { mutableStateOf(false) }
@@ -221,7 +230,21 @@ fun HomeScreen(onMenu: () -> Unit, onModules: () -> Unit, onOpenModule: (String)
     SkyBackground {
         Scaffold(containerColor = Color.Transparent, topBar = {
             SkyTopBar(onMenu) {
-                IconButton(onClick = { showAbout = true }) { Icon(Icons.Outlined.Info, contentDescription = "À propos") }
+                Box {
+                    IconButton(onClick = { topMenu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Options") }
+                    if (topMenu) DropdownMenu(expanded = true, onDismissRequest = { topMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Préférences") },
+                            leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null) },
+                            onClick = { topMenu = false; onPreferences() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("À propos") },
+                            leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null) },
+                            onClick = { topMenu = false; showAbout = true },
+                        )
+                    }
+                }
             }
         }) { padding ->
             Column(

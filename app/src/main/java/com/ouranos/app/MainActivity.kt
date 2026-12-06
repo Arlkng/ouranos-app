@@ -16,6 +16,7 @@ class MainActivity : ComponentActivity() {
         FlashcardStore.init(this)
         NotesStore.init(this)
         com.ouranos.app.ui.RecentModules.init(this)
+        com.ouranos.app.ui.AppPrefs.init(this)
         ModulesLayoutStore.init(this, allModules.map { it.id })
         enableEdgeToEdge()
         setContent {
