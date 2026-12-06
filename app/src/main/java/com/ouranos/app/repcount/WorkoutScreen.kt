@@ -2,6 +2,23 @@ package com.ouranos.app.repcount
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -85,6 +102,56 @@ fun WorkoutScreen(workoutId: Long, onBack: () -> Unit, onAddExercises: () -> Uni
     BackHandler { leave() }
 
     fun edit(change: (Workout) -> Workout) = RepCountStore.updateWorkout(workoutId, change)
+
+    // ----- Réorganisation des exercices par glisser-déposer (poignée ☰) -----
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var dragKey by remember { mutableStateOf<Long?>(null) }
+    var dragInitial by remember { mutableIntStateOf(0) }
+    var dragDelta by remember { mutableFloatStateOf(0f) }
+    val edgePx = with(LocalDensity.current) { 72.dp.toPx() }
+    fun itemInfo(key: Long) = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+    fun checkSwap() {
+        val k = dragKey ?: return
+        val cur = itemInfo(k) ?: return
+        val middle = dragInitial + dragDelta + cur.size / 2f
+        val target = listState.layoutInfo.visibleItemsInfo.firstOrNull {
+            it.key is Long && it.key != k && middle >= it.offset && middle <= it.offset + it.size
+        } ?: return
+        // Évite que la liste « saute » quand le premier élément visible change de place.
+        if (target.index == listState.firstVisibleItemIndex || cur.index == listState.firstVisibleItemIndex) {
+            val i = listState.firstVisibleItemIndex
+            val o = listState.firstVisibleItemScrollOffset
+            scope.launch { listState.scrollToItem(i, o) }
+        }
+        edit { w ->
+            val list = w.entries.toMutableList()
+            val from = list.indexOfFirst { it.exerciseId == k }
+            val to = list.indexOfFirst { it.exerciseId == target.key }
+            if (from < 0 || to < 0) w else { list.add(to, list.removeAt(from)); w.copy(entries = list) }
+        }
+    }
+    // Défilement automatique quand l'exercice glissé approche du haut ou du bas.
+    LaunchedEffect(dragKey) {
+        if (dragKey == null) return@LaunchedEffect
+        while (isActive) {
+            val k = dragKey ?: break
+            val info = itemInfo(k)
+            if (info != null) {
+                val top = dragInitial + dragDelta
+                val bottom = top + info.size
+                val start = listState.layoutInfo.viewportStartOffset
+                val end = listState.layoutInfo.viewportEndOffset
+                val speed = when {
+                    top < start + edgePx -> -20f
+                    bottom > end - edgePx && info.size < (end - start) - 2 * edgePx -> 20f
+                    else -> 0f
+                }
+                if (speed != 0f && listState.scrollBy(speed) != 0f) checkSwap()
+            }
+            withFrameNanos { }
+        }
+    }
     fun editSets(exId: Long, change: (List<SetRec>) -> List<SetRec>) = edit { cur ->
         cur.copy(entries = cur.entries.map { if (it.exerciseId == exId) it.copy(sets = change(it.sets)) else it })
     }
@@ -120,6 +187,7 @@ fun WorkoutScreen(workoutId: Long, onBack: () -> Unit, onAddExercises: () -> Uni
     ) { padding ->
         LazyColumn(
             Modifier.fillMaxSize().padding(padding).imePadding(),
+            state = listState,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -172,7 +240,38 @@ fun WorkoutScreen(workoutId: Long, onBack: () -> Unit, onAddExercises: () -> Uni
                 }
             }
             items(w.entries, key = { it.exerciseId }) { entry ->
+                val dragging = dragKey == entry.exerciseId
+                val coords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+                var startRoot by remember { mutableFloatStateOf(0f) }
+                val handle = Modifier
+                    .onGloballyPositioned { coords[0] = it }
+                    .pointerInput(entry.exerciseId) {
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                startRoot = coords[0]?.localToRoot(offset)?.y ?: 0f
+                                dragInitial = itemInfo(entry.exerciseId)?.offset ?: 0
+                                dragDelta = 0f
+                                dragKey = entry.exerciseId
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                // Position du doigt à l'écran : indépendante du déplacement de la carte.
+                                val root = coords[0]?.localToRoot(change.position)?.y ?: return@detectDragGestures
+                                dragDelta = root - startRoot
+                                checkSwap()
+                            },
+                            onDragEnd = { dragKey = null; dragDelta = 0f },
+                            onDragCancel = { dragKey = null; dragDelta = 0f },
+                        )
+                    }
                 EntryCard(
+                    modifier = if (dragging) Modifier.zIndex(1f).graphicsLayer {
+                        translationY = itemInfo(entry.exerciseId)?.let { dragInitial + dragDelta - it.offset } ?: 0f
+                        shadowElevation = 16f
+                        scaleX = 1.02f
+                        scaleY = 1.02f
+                    } else Modifier.animateItem(),
+                    handle = handle,
                     entry = entry,
                     exerciseName = data.exercise(entry.exerciseId)?.name ?: "Exercice supprimé",
                     category = data.exercise(entry.exerciseId)?.let { data.category(it.categoryId)?.name },
@@ -275,6 +374,8 @@ fun WorkoutScreen(workoutId: Long, onBack: () -> Unit, onAddExercises: () -> Uni
 
 @Composable
 private fun EntryCard(
+    modifier: Modifier,
+    handle: Modifier,
     entry: Entry,
     exerciseName: String,
     category: String?,
@@ -286,9 +387,16 @@ private fun EntryCard(
     val number = KeyboardOptions(keyboardType = KeyboardType.Number)
     val decimal = KeyboardOptions(keyboardType = KeyboardType.Decimal)
     var commentsOpen by remember { mutableStateOf(setOf<Int>()) }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp)) {
+    Card(modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // Poignée : maintenir et glisser pour changer l'ordre des exercices.
+                Icon(
+                    Icons.Filled.DragHandle,
+                    contentDescription = "Déplacer l'exercice",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = handle.size(44.dp).padding(10.dp),
+                )
                 Column(Modifier.weight(1f)) {
                     Text(exerciseName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     category?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary) }
@@ -296,7 +404,7 @@ private fun EntryCard(
                 IconButton(onClick = onRemove) { Icon(Icons.Filled.Close, contentDescription = "Retirer l'exercice") }
             }
             entry.sets.forEachIndexed { i, set ->
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 12.dp, top = 4.dp)) {
                     Text("${i + 1}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.width(22.dp))
                     OutlinedTextField(
                         value = set.reps,
@@ -326,7 +434,7 @@ private fun EntryCard(
                         value = set.comment,
                         onValueChange = { v -> onSets { sets -> sets.mapIndexed { j, s -> if (j == i) s.copy(comment = v) else s } } },
                         placeholder = { Text("Commentaire") },
-                        modifier = Modifier.fillMaxWidth().padding(start = 22.dp, end = 8.dp, top = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = 34.dp, end = 8.dp, top = 4.dp),
                     )
                 }
             }
