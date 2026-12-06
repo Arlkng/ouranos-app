@@ -37,6 +37,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -62,20 +63,22 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlin.math.ceil
 
-private val WorkColor = Color(0xFF7FD8A6)
-private val RestColor = Color(0xFF8EC5FF)
-private val BetweenColor = Color(0xFFB9A4FF)
+private val WorkColor = SportGreen
+private val RestColor = SportMint
+private val BetweenColor = SportLime
 
 @Composable
 fun BeeperModule(onExit: () -> Unit) {
     val context = LocalContext.current
     remember { BeeperSettings.load(context); true }
     var chrono by rememberSaveable { mutableStateOf(false) }
-    if (chrono) {
-        BackHandler { chrono = false }
-        ChronoScreen(onCancel = { chrono = false })
-    } else {
-        SetupScreen(onExit = onExit, onGo = { BeeperSettings.save(context); chrono = true })
+    BeeperTheme {
+        if (chrono) {
+            BackHandler { chrono = false }
+            ChronoScreen(onCancel = { chrono = false })
+        } else {
+            SetupScreen(onExit = onExit, onGo = { BeeperSettings.save(context); chrono = true })
+        }
     }
 }
 
@@ -89,8 +92,10 @@ private fun SetupScreen(onExit: () -> Unit, onGo: () -> Unit) {
     val series = BeeperSettings.series
     val phases = buildPhases(series, BeeperSettings.betweenSeconds)
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 title = { Text("Beeper") },
                 navigationIcon = { IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour") } },
                 actions = {
@@ -252,8 +257,10 @@ private fun ChronoScreen(onCancel: () -> Unit) {
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 title = { Text("Beeper · Chrono") },
                 navigationIcon = { IconButton(onClick = onCancel) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour") } },
             )

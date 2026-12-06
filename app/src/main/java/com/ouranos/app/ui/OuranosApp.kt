@@ -1,5 +1,6 @@
 package com.ouranos.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
@@ -93,6 +94,9 @@ fun OuranosApp() {
             launchSingleTop = true
         }
     }
+
+    // Retour système quand le menu latéral est ouvert : on revient à l'accueil.
+    BackHandler(enabled = drawer.isOpen) { goTo("home") }
 
     ModalNavigationDrawer(
         drawerState = drawer,
