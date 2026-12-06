@@ -21,6 +21,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -80,7 +83,11 @@ fun RepCountModule(onExit: () -> Unit) {
                 onNewWorkout = { nav.navigate("workout/${RepCountStore.newWorkout()}") },
                 onOpenRoutine = { nav.navigate("routine/$it") },
                 onNewRoutine = { nav.navigate("routine/${RepCountStore.saveRoutine(null, "", emptyList())}") },
+                onManageExercises = { nav.navigate("manage") },
             )
+        }
+        composable("manage") {
+            ExercisePickerScreen(alreadyIn = emptySet(), onBack = { nav.popBackStack() }, onConfirm = {}, manage = true)
         }
         composable("workout/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
             val id = e.arguments!!.getLong("id")
@@ -126,6 +133,7 @@ private fun RepCountHome(
     onNewWorkout: () -> Unit,
     onOpenRoutine: (Long) -> Unit,
     onNewRoutine: () -> Unit,
+    onManageExercises: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val current = Tab.entries[tab]
@@ -134,6 +142,17 @@ private fun RepCountHome(
             TopAppBar(
                 title = { Text(if (current == Tab.JOURNAL) "RepCount" else current.label) },
                 navigationIcon = { IconButton(onClick = onExit) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour") } },
+                actions = {
+                    if (current == Tab.ROUTINES) {
+                        var menu by remember { mutableStateOf(false) }
+                        Box {
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Plus d'options") }
+                            if (menu) DropdownMenu(expanded = true, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(text = { Text("Afficher groupes / exercices") }, onClick = { menu = false; onManageExercises() })
+                            }
+                        }
+                    }
+                },
             )
         },
         bottomBar = {
@@ -314,7 +333,45 @@ private fun StatsTab() {
         .filter { it.second.isNotEmpty() }
         .sortedByDescending { it.second.last().date }
 
+    var addBody by remember { mutableStateOf(false) }
+    var showBodyList by remember { mutableStateOf(false) }
+    val weights = remember(data) { RepCountStore.weightHistory() }
+    val fats = remember(data) { RepCountStore.fatHistory() }
+
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Poids corporel", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { addBody = true }) { Text("Ajouter une mesure") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                        StatTile("Poids actuel", weights.lastOrNull()?.let { kg(it.weight) } ?: "—", Modifier.weight(1f))
+                        StatTile("Masse grasse", fats.lastOrNull()?.let { pct(it.weight) } ?: "—", Modifier.weight(1f))
+                    }
+                    LineChart(
+                        points = weights, title = "Poids (kg)",
+                        empty = "Note ton poids dans une séance ou ajoute une mesure pour voir la courbe.",
+                        format = ::kg,
+                        footer = { p ->
+                            val diff = p.last().weight - p.first().weight
+                            "Évolution : ${if (diff >= 0) "+" else "−"}${kg(kotlin.math.abs(diff))} sur ${p.size} mesure${if (p.size > 1) "s" else ""}"
+                        },
+                    )
+                    if (fats.isNotEmpty()) {
+                        Spacer(Modifier.height(16.dp))
+                        LineChart(
+                            points = fats, title = "Masse grasse (%)", empty = "", format = ::pct,
+                            footer = { p -> "Min ${pct(p.minOf { it.weight })} · Max ${pct(p.maxOf { it.weight })}" },
+                        )
+                    }
+                    if (data.body.isNotEmpty()) {
+                        TextButton(onClick = { showBodyList = true }) { Text("Voir et gérer les mesures (${data.body.size})") }
+                    }
+                }
+            }
+        }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatTile("Séances", "${data.workouts.size}", Modifier.weight(1f))
@@ -343,6 +400,69 @@ private fun StatsTab() {
         }
     }
     chartFor?.let { WeightChartDialog(it) { chartFor = null } }
+
+    if (addBody) {
+        var w by rememberSaveable { mutableStateOf("") }
+        var f by rememberSaveable { mutableStateOf("") }
+        val wv = w.replace(',', '.').toDoubleOrNull()
+        val fv = f.replace(',', '.').toDoubleOrNull()
+        AlertDialog(
+            onDismissRequest = { addBody = false },
+            title = { Text("Nouvelle mesure") },
+            text = {
+                Column {
+                    Text(longDate.format(System.currentTimeMillis().zoned()).replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = w, onValueChange = { v -> w = v.filter { it.isDigit() || it == ',' || it == '.' }.take(6) },
+                        label = { Text("Poids total") }, suffix = { Text("kg") }, singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = f, onValueChange = { v -> f = v.filter { it.isDigit() || it == ',' || it == '.' }.take(5) },
+                        label = { Text("Masse grasse (facultatif)") }, suffix = { Text("%") }, singleLine = true,
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                    )
+                    if (wv != null && fv != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Soit ${kg(wv * fv / 100)} de masse grasse et ${kg(wv * (1 - fv / 100))} de masse maigre",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = wv != null || fv != null, onClick = {
+                    RepCountStore.addBodyEntry(System.currentTimeMillis(), wv, fv); addBody = false
+                }) { Text("Enregistrer") }
+            },
+            dismissButton = { TextButton(onClick = { addBody = false }) { Text("Annuler") } },
+        )
+    }
+
+    if (showBodyList) {
+        AlertDialog(
+            onDismissRequest = { showBodyList = false },
+            title = { Text("Mesures") },
+            text = {
+                LazyColumn {
+                    items(data.body.sortedByDescending { it.date }, key = { it.id }) { b ->
+                        ListItem(
+                            colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                            headlineContent = { Text(listOfNotNull(b.weight?.let { kg(it) }, b.fat?.let { pct(it) }).joinToString(" · ")) },
+                            supportingContent = { Text(shortDate.format(b.date.zoned())) },
+                            trailingContent = {
+                                IconButton(onClick = { RepCountStore.deleteBodyEntry(b.id) }) { Icon(Icons.Filled.Delete, contentDescription = "Supprimer") }
+                            },
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showBodyList = false }) { Text("Fermer") } },
+        )
+    }
 }
 
 @Composable

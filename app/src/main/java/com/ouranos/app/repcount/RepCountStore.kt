@@ -25,13 +25,19 @@ data class Workout(
     val date: Long,
     val finished: Boolean,
     val entries: List<Entry>,
+    /** Poids corporel du jour (texte saisi, en kg). */
+    val bodyWeight: String = "",
 )
+
+/** Mesure de poids corporel saisie dans les statistiques. */
+data class BodyEntry(val id: Long, val date: Long, val weight: Double?, val fat: Double?)
 
 data class RcData(
     val categories: List<Category> = emptyList(),
     val exercises: List<Exercise> = emptyList(),
     val routines: List<Routine> = emptyList(),
     val workouts: List<Workout> = emptyList(),
+    val body: List<BodyEntry> = emptyList(),
 ) {
     fun exercise(id: Long) = exercises.find { it.id == id }
     fun category(id: Long) = categories.find { it.id == id }
@@ -73,6 +79,7 @@ object RepCountStore {
     private fun nextId(d: RcData) = listOf(
         d.categories.maxOfOrNull { it.id } ?: 0L, d.exercises.maxOfOrNull { it.id } ?: 0L,
         d.routines.maxOfOrNull { it.id } ?: 0L, d.workouts.maxOfOrNull { it.id } ?: 0L,
+        d.body.maxOfOrNull { it.id } ?: 0L,
     ).max() + 1
 
     // ---------- Groupes et exercices ----------
@@ -88,6 +95,50 @@ object RepCountStore {
         update { d -> id = nextId(d); d.copy(exercises = d.exercises + Exercise(id, name.trim(), categoryId)) }
         return id
     }
+
+    /** Supprime des exercices, et leurs séries dans les séances et routines. */
+    fun deleteExercises(ids: Set<Long>) = update { d ->
+        d.copy(
+            exercises = d.exercises.filterNot { it.id in ids },
+            routines = d.routines.map { r -> r.copy(exerciseIds = r.exerciseIds.filterNot { it in ids }) },
+            workouts = d.workouts.map { w -> w.copy(entries = w.entries.filterNot { it.exerciseId in ids }) },
+        )
+    }
+
+    /** Supprime des groupes et tous leurs exercices. */
+    fun deleteCategories(ids: Set<Long>) {
+        val exIds = _state.value.exercises.filter { it.categoryId in ids }.map { it.id }.toSet()
+        deleteExercises(exIds)
+        update { d -> d.copy(categories = d.categories.filterNot { it.id in ids }) }
+    }
+
+    // ---------- Poids corporel ----------
+
+    fun addBodyEntry(date: Long, weight: Double?, fat: Double?) =
+        update { d -> d.copy(body = d.body + BodyEntry(nextId(d), date, weight, fat)) }
+
+    fun deleteBodyEntry(id: Long) = update { d -> d.copy(body = d.body.filterNot { it.id == id }) }
+
+    /** Poids corporel au fil du temps : mesures saisies + poids notés dans les séances. */
+    fun weightHistory(): List<WeightPoint> {
+        val d = _state.value
+        val fromBody = d.body.mapNotNull { b -> b.weight?.let { WeightPoint(b.date, it) } }
+        val fromWorkouts = d.workouts.mapNotNull { w -> w.bodyWeight.trim().replace(',', '.').toDoubleOrNull()?.let { WeightPoint(w.date, it) } }
+        return (fromBody + fromWorkouts).sortedBy { it.date }
+    }
+
+    fun fatHistory(): List<WeightPoint> =
+        _state.value.body.mapNotNull { b -> b.fat?.let { WeightPoint(b.date, it) } }.sortedBy { it.date }
+
+    /** Séries de la dernière séance (hors séance en cours) où l'exercice a été fait. */
+    fun lastSets(exerciseId: Long, excludeWorkout: Long): List<SetRec>? = _state.value.workouts
+        .filter { it.id != excludeWorkout }
+        .sortedByDescending { it.date }
+        .firstNotNullOfOrNull { w ->
+            w.entries.find { it.exerciseId == exerciseId }?.sets
+                ?.filter { it.reps.isNotBlank() || it.weight.isNotBlank() }
+                ?.takeIf { it.isNotEmpty() }
+        }
 
     // ---------- Séances ----------
 
@@ -176,6 +227,7 @@ object RepCountStore {
             d.workouts.forEach { w ->
                 put(
                     JSONObject().put("id", w.id).put("name", w.name).put("date", w.date).put("finished", w.finished)
+                        .put("bw", w.bodyWeight)
                         .put("entries", JSONArray().apply {
                             w.entries.forEach { e ->
                                 put(JSONObject().put("ex", e.exerciseId).put("sets", JSONArray().apply {
@@ -184,6 +236,11 @@ object RepCountStore {
                             }
                         })
                 )
+            }
+        })
+        .put("body", JSONArray().apply {
+            d.body.forEach { b ->
+                put(JSONObject().put("id", b.id).put("date", b.date).put("w", b.weight ?: JSONObject.NULL).put("f", b.fat ?: JSONObject.NULL))
             }
         })
 
@@ -200,6 +257,14 @@ object RepCountStore {
                 w.optJSONArray("entries").objects().map { e ->
                     Entry(e.getLong("ex"), e.optJSONArray("sets").objects().map { s -> SetRec(s.optString("r"), s.optString("w"), s.optString("c")) })
                 },
+                w.optString("bw"),
+            )
+        },
+        body = o.optJSONArray("body").objects().map { b ->
+            BodyEntry(
+                b.getLong("id"), b.getLong("date"),
+                if (b.isNull("w")) null else b.optDouble("w"),
+                if (b.isNull("f")) null else b.optDouble("f"),
             )
         },
     )

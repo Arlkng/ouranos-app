@@ -51,9 +51,29 @@ fun WeightChartDialog(exerciseId: Long, onDismiss: () -> Unit) {
 }
 
 @Composable
-fun WeightChart(points: List<WeightPoint>, modifier: Modifier = Modifier) {
+fun WeightChart(points: List<WeightPoint>, modifier: Modifier = Modifier) = LineChart(
+    points = points,
+    title = "Charge maximale par séance",
+    empty = "Pas encore de poids enregistré pour cet exercice.",
+    format = ::kg,
+    footer = { "Record : ${kg(it.maxOf { p -> p.weight })} · Dernière : ${kg(it.last().weight)} · ${it.size} séance${if (it.size > 1) "s" else ""}" },
+    modifier = modifier,
+)
+
+fun pct(v: Double): String = "%.1f %%".format(Locale.FRENCH, v)
+
+/** Courbe simple : valeurs dans le temps. */
+@Composable
+fun LineChart(
+    points: List<WeightPoint>,
+    title: String,
+    empty: String,
+    format: (Double) -> String,
+    footer: (List<WeightPoint>) -> String,
+    modifier: Modifier = Modifier,
+) {
     if (points.isEmpty()) {
-        Text("Pas encore de poids enregistré pour cet exercice.", modifier = modifier)
+        Text(empty, modifier = modifier)
         return
     }
     val line = MaterialTheme.colorScheme.primary
@@ -61,11 +81,11 @@ fun WeightChart(points: List<WeightPoint>, modifier: Modifier = Modifier) {
     val min = points.minOf { it.weight }
     val max = points.maxOf { it.weight }
     Column(modifier) {
-        Text("Charge maximale par séance", style = MaterialTheme.typography.labelMedium)
+        Text(title, style = MaterialTheme.typography.labelMedium)
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.Top) {
             Column(Modifier.height(180.dp).padding(end = 8.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                Text(kg(max), style = MaterialTheme.typography.labelSmall)
-                if (max != min) Text(kg(min), style = MaterialTheme.typography.labelSmall)
+                Text(format(max), style = MaterialTheme.typography.labelSmall)
+                if (max != min) Text(format(min), style = MaterialTheme.typography.labelSmall)
             }
             Box(Modifier.weight(1f).height(180.dp)) {
                 Canvas(Modifier.fillMaxWidth().height(180.dp)) {
@@ -93,7 +113,7 @@ fun WeightChart(points: List<WeightPoint>, modifier: Modifier = Modifier) {
             if (points.size > 1) Text(shortDate.format(points.last().date.zoned()), style = MaterialTheme.typography.labelSmall)
         }
         Text(
-            "Record : ${kg(max)} · Dernière : ${kg(points.last().weight)} · ${points.size} séance${if (points.size > 1) "s" else ""}",
+            footer(points),
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(top = 8.dp),
         )

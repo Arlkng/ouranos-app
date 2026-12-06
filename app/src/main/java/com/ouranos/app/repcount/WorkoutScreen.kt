@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -70,6 +71,7 @@ fun WorkoutScreen(workoutId: Long, onBack: () -> Unit, onAddExercises: () -> Uni
     var confirmDelete by remember { mutableStateOf(false) }
     var pickDate by remember { mutableStateOf(false) }
     var routineMenu by remember { mutableStateOf(false) }
+    var noHistory by remember { mutableStateOf<String?>(null) }
 
     /** Une séance laissée vide est supprimée en sortant. */
     fun leave() {
@@ -115,6 +117,18 @@ fun WorkoutScreen(workoutId: Long, onBack: () -> Unit, onAddExercises: () -> Uni
                 }
             }
             item {
+                OutlinedTextField(
+                    value = w.bodyWeight,
+                    onValueChange = { v -> edit { it.copy(bodyWeight = v.filter { c -> c.isDigit() || c == ',' || c == '.' }.take(6)) } },
+                    label = { Text("Mon poids aujourd'hui (facultatif)") },
+                    suffix = { Text("kg") },
+                    supportingText = { Text("Suivi dans les statistiques") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            item {
                 ExposedDropdownMenuBox(expanded = routineMenu, onExpandedChange = { routineMenu = it }) {
                     OutlinedTextField(
                         value = "", onValueChange = {}, readOnly = true,
@@ -141,6 +155,22 @@ fun WorkoutScreen(workoutId: Long, onBack: () -> Unit, onAddExercises: () -> Uni
                     category = data.exercise(entry.exerciseId)?.let { data.category(it.categoryId)?.name },
                     onSets = { change -> editSets(entry.exerciseId, change) },
                     onChart = { chartFor = entry.exerciseId },
+                    onAutofill = {
+                        val last = RepCountStore.lastSets(entry.exerciseId, workoutId)
+                        if (last == null) noHistory = data.exercise(entry.exerciseId)?.name ?: "cet exercice"
+                        else editSets(entry.exerciseId) { cur ->
+                            // Les séries vides reprennent les valeurs de la dernière fois ; les séries déjà remplies restent.
+                            (0 until maxOf(cur.size, last.size)).map { i ->
+                                val c = cur.getOrNull(i)
+                                val l = last.getOrNull(i)
+                                when {
+                                    c != null && (c.reps.isNotBlank() || c.weight.isNotBlank()) -> c
+                                    l != null -> SetRec(l.reps, l.weight, c?.comment.orEmpty())
+                                    else -> c ?: SetRec()
+                                }
+                            }
+                        }
+                    },
                     onRemove = { removeEntry = entry.exerciseId },
                 )
             }
@@ -162,6 +192,14 @@ fun WorkoutScreen(workoutId: Long, onBack: () -> Unit, onAddExercises: () -> Uni
     }
 
     chartFor?.let { WeightChartDialog(it) { chartFor = null } }
+
+    noHistory?.let { name ->
+        AlertDialog(
+            onDismissRequest = { noHistory = null },
+            text = { Text("Aucune séance précédente avec « $name » pour l'instant.") },
+            confirmButton = { TextButton(onClick = { noHistory = null }) { Text("OK") } },
+        )
+    }
 
     removeEntry?.let { exId ->
         AlertDialog(
@@ -211,6 +249,7 @@ private fun EntryCard(
     category: String?,
     onSets: ((List<SetRec>) -> List<SetRec>) -> Unit,
     onChart: () -> Unit,
+    onAutofill: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val number = KeyboardOptions(keyboardType = KeyboardType.Number)
@@ -262,6 +301,7 @@ private fun EntryCard(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onChart) { Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = "Graphique des poids") }
+                IconButton(onClick = onAutofill) { Icon(Icons.Filled.History, contentDescription = "Reprendre poids et répétitions de la dernière fois") }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = {
                     // La nouvelle série reprend les valeurs de la précédente pour aller plus vite.
