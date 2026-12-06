@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -72,6 +73,8 @@ fun WorkoutScreen(workoutId: Long, onBack: () -> Unit, onAddExercises: () -> Uni
     var pickDate by remember { mutableStateOf(false) }
     var routineMenu by remember { mutableStateOf(false) }
     var noHistory by remember { mutableStateOf<String?>(null) }
+    var moreMenu by remember { mutableStateOf(false) }
+    var savedRoutine by remember { mutableStateOf<String?>(null) }
 
     /** Une séance laissée vide est supprimée en sortant. */
     fun leave() {
@@ -91,7 +94,27 @@ fun WorkoutScreen(workoutId: Long, onBack: () -> Unit, onAddExercises: () -> Uni
             TopAppBar(
                 title = { Text(if (w.finished) "Modifier la séance" else "Séance du jour") },
                 navigationIcon = { IconButton(onClick = { leave() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour") } },
-                actions = { IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Filled.Delete, contentDescription = "Supprimer la séance") } },
+                actions = {
+                    androidx.compose.foundation.layout.Box {
+                        IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "Plus d'options") }
+                        if (moreMenu) androidx.compose.material3.DropdownMenu(expanded = true, onDismissRequest = { moreMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Enregistrer comme routine") },
+                                enabled = w.entries.isNotEmpty(),
+                                onClick = {
+                                    moreMenu = false
+                                    val name = w.name.trim().ifBlank { "Routine" }
+                                    // Même nom qu'une routine existante : on la met à jour au lieu d'en créer une deuxième.
+                                    val existing = data.routines.find { it.name.equals(name, ignoreCase = true) }
+                                    RepCountStore.saveRoutine(existing?.id, name, w.entries.map { it.exerciseId })
+                                    savedRoutine = (if (existing != null) "Routine « $name » mise à jour" else "Routine « $name » créée") +
+                                        " avec ${w.entries.size} exercice${if (w.entries.size > 1) "s" else ""}."
+                                },
+                            )
+                            DropdownMenuItem(text = { Text("Supprimer la séance") }, onClick = { moreMenu = false; confirmDelete = true })
+                        }
+                    }
+                },
             )
         },
     ) { padding ->
@@ -192,6 +215,14 @@ fun WorkoutScreen(workoutId: Long, onBack: () -> Unit, onAddExercises: () -> Uni
     }
 
     chartFor?.let { WeightChartDialog(it) { chartFor = null } }
+
+    savedRoutine?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { savedRoutine = null },
+            text = { Text(msg + " Tu la retrouves dans l'onglet Routines et dans le menu « Routine » des séances.") },
+            confirmButton = { TextButton(onClick = { savedRoutine = null }) { Text("OK") } },
+        )
+    }
 
     noHistory?.let { name ->
         AlertDialog(
