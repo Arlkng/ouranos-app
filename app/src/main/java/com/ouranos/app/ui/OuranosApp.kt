@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Description
+import com.ouranos.app.notes.NotesSection
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
@@ -126,6 +128,13 @@ fun OuranosApp() {
                     onClick = { goTo("modules") },
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
+                NavigationDrawerItem(
+                    label = { Text("Notes") },
+                    icon = { Icon(Icons.Filled.Description, contentDescription = null) },
+                    selected = route == "notes",
+                    onClick = { goTo("notes") },
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
             }
         },
     ) {
@@ -136,6 +145,9 @@ fun OuranosApp() {
             }
             composable("modules") {
                 ModulesScreen(onMenu = openMenu, onOpen = { nav.navigate("module/${it.id}") })
+            }
+            composable("notes") {
+                NotesSection(onMenu = openMenu)
             }
             allModules.forEach { module ->
                 composable("module/${module.id}") {
