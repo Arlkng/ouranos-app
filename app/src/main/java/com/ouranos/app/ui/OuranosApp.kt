@@ -95,9 +95,6 @@ fun OuranosApp() {
         }
     }
 
-    // Retour système quand le menu latéral est ouvert : on revient à l'accueil.
-    BackHandler(enabled = drawer.isOpen) { goTo("home") }
-
     ModalNavigationDrawer(
         drawerState = drawer,
         // Le glissement natif (très sensible, sur tout l'écran) ne sert qu'à refermer le menu.
@@ -105,6 +102,9 @@ fun OuranosApp() {
         gesturesEnabled = drawer.isOpen,
         drawerContent = {
             ModalDrawerSheet {
+                // Retour système quand le menu latéral est ouvert : on revient à l'accueil.
+                // Placé dans le menu pour passer avant la fermeture simple du menu.
+                BackHandler(enabled = drawer.isOpen) { goTo("home") }
                 Text(
                     "Ouranos",
                     style = MaterialTheme.typography.headlineSmall,
