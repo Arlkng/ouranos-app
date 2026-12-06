@@ -1,11 +1,23 @@
 package com.ouranos.app
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Biotech
+import androidx.compose.material.icons.filled.Functions
+import androidx.compose.material.icons.filled.Grain
+import androidx.compose.material.icons.filled.MonitorHeart
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.ouranos.app.flashcards.FlashcardsModule
+import com.ouranos.app.calc.CalcScreen
+import com.ouranos.app.calc.CalcSpec
+import com.ouranos.app.calc.CalcemieCorrigee
+import com.ouranos.app.calc.NatremieCorrigee
+import com.ouranos.app.calc.PressionArterielleMoyenne
+import com.ouranos.app.calc.TrouAnioniquePlasmatique
+import com.ouranos.app.calc.TrouAnioniqueUrinaire
 import com.ouranos.app.ira.IraModule
 
 /**
@@ -35,4 +47,12 @@ val allModules: List<AppModule> = listOf(
         icon = Icons.Filled.WaterDrop,
         screen = { onBack -> IraModule(onExit = onBack) },
     ),
+    calcModule("trou-anionique-plasmatique", "Trou anionique plasmatique", "Na − (Cl + HCO₃)", Icons.Filled.Functions, TrouAnioniquePlasmatique),
+    calcModule("trou-anionique-urinaire", "Trou anionique urinaire", "(Na + K) − Cl urinaires", Icons.Filled.Science, TrouAnioniqueUrinaire),
+    calcModule("natremie-corrigee", "Natrémie corrigée", "Protides, glycémie, triglycérides", Icons.Filled.Grain, NatremieCorrigee),
+    calcModule("calcemie-corrigee", "Calcémie corrigée", "Albumine ou protides", Icons.Filled.Biotech, CalcemieCorrigee),
+    calcModule("pam", "PAM", "Pression artérielle moyenne", Icons.Filled.MonitorHeart, PressionArterielleMoyenne),
 )
+
+private fun calcModule(id: String, title: String, description: String, icon: ImageVector, spec: CalcSpec) =
+    AppModule(id, title, description, icon, screen = { onBack -> CalcScreen(spec, onExit = onBack) })
