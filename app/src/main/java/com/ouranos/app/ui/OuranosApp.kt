@@ -28,6 +28,11 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -173,20 +178,27 @@ private fun EdgeSwipeOpener(onOpen: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SkyTopBar(onMenu: () -> Unit, title: String = "Ouranos") {
+internal fun SkyTopBar(onMenu: () -> Unit, title: String = "Ouranos", actions: @Composable () -> Unit = {}) {
     CenterAlignedTopAppBar(
         title = { Text(title, fontWeight = FontWeight.SemiBold) },
         navigationIcon = {
             IconButton(onClick = onMenu) { Icon(Icons.Filled.Menu, contentDescription = "Menu") }
         },
+        actions = { actions() },
         colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = Color.Transparent),
     )
 }
 
 @Composable
 fun HomeScreen(onMenu: () -> Unit, onModules: () -> Unit) {
+    var showAbout by rememberSaveable { mutableStateOf(false) }
+    if (showAbout) AboutDialog(onDismiss = { showAbout = false })
     SkyBackground {
-        Scaffold(containerColor = Color.Transparent, topBar = { SkyTopBar(onMenu) }) { padding ->
+        Scaffold(containerColor = Color.Transparent, topBar = {
+            SkyTopBar(onMenu) {
+                IconButton(onClick = { showAbout = true }) { Icon(Icons.Outlined.Info, contentDescription = "À propos") }
+            }
+        }) { padding ->
             Column(
                 Modifier.fillMaxSize().padding(padding).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -212,4 +224,31 @@ fun HomeScreen(onMenu: () -> Unit, onModules: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun AboutDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val version = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Image(painterResource(R.drawable.ic_launcher_foreground), contentDescription = null, modifier = Modifier.size(72.dp))
+        },
+        title = { Text("À propos d'Ouranos") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Version $version")
+                Text("Appli personnelle multifonction : flashcards, calculs médicaux et conversions, organisés en modules.")
+                Text("Toutes les données restent sur ce téléphone.")
+                Text(
+                    "Les calculs médicaux sont une aide et ne remplacent pas le jugement clinique.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Fermer") } },
+    )
 }

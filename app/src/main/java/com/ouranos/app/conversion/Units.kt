@@ -3,11 +3,11 @@ package com.ouranos.app.conversion
 import java.math.BigDecimal
 import java.math.MathContext
 
-class Unit(val label: String, val toBase: (Double) -> Double, val fromBase: (Double) -> Double)
+class MeasureUnit(val label: String, val toBase: (Double) -> Double, val fromBase: (Double) -> Double)
 
-private fun linear(label: String, factor: Double) = Unit(label, { it * factor }, { it / factor })
+private fun linear(label: String, factor: Double) = MeasureUnit(label, { it * factor }, { it / factor })
 
-class Category(val name: String, val units: List<Unit>)
+class Category(val name: String, val units: List<MeasureUnit>)
 
 val categories = listOf(
     Category("Longueur", listOf(
@@ -26,9 +26,9 @@ val categories = listOf(
         linear("km²", 1e6), linear("ha", 1e4), linear("m²", 1.0), linear("cm²", 1e-4), linear("mm²", 1e-6),
     )),
     Category("Température", listOf(
-        Unit("°C", { it }, { it }),
-        Unit("°F", { (it - 32) * 5 / 9 }, { it * 9 / 5 + 32 }),
-        Unit("K", { it - 273.15 }, { it + 273.15 }),
+        MeasureUnit("°C", { it }, { it }),
+        MeasureUnit("°F", { (it - 32) * 5 / 9 }, { it * 9 / 5 + 32 }),
+        MeasureUnit("K", { it - 273.15 }, { it + 273.15 }),
     )),
     Category("Temps", listOf(
         linear("s", 1.0), linear("min", 60.0), linear("h", 3600.0), linear("jour", 86400.0), linear("semaine", 604800.0),
@@ -46,7 +46,7 @@ val categories = listOf(
     )),
 )
 
-fun convert(value: Double, from: Unit, to: Unit): Double = to.fromBase(from.toBase(value))
+fun convert(value: Double, from: MeasureUnit, to: MeasureUnit): Double = to.fromBase(from.toBase(value))
 
 /** Nombre lisible : 6 chiffres significatifs, virgule décimale, sans zéros inutiles. */
 fun pretty(v: Double): String {
