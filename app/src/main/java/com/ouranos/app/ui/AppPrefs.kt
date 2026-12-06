@@ -28,8 +28,18 @@ data class ModuleStyle(
 
 val LocalModuleStyle = staticCompositionLocalOf { ModuleStyle() }
 
+/** Options de sécurité. */
+data class SecurityPrefs(
+    /** Demander l'empreinte, le visage ou le code du téléphone pour ouvrir l'appli. */
+    val lock: Boolean = false,
+    /** Masquer l'appli dans les apps récentes et bloquer les captures d'écran. */
+    val privateScreen: Boolean = false,
+)
+
 /** Préférences d'affichage, gardées sur le téléphone. */
 object AppPrefs {
+    private val _security = MutableStateFlow(SecurityPrefs())
+    val security: StateFlow<SecurityPrefs> = _security
     private var prefs: android.content.SharedPreferences? = null
     private val _style = MutableStateFlow(ModuleStyle())
     val style: StateFlow<ModuleStyle> = _style
@@ -43,13 +53,17 @@ object AppPrefs {
             runCatching { TileShape.valueOf(p.getString("shape", null)!!) }.getOrDefault(TileShape.ROUNDED),
             p.getBoolean("dark", false),
         )
+        _security.value = SecurityPrefs(p.getBoolean("lock", false), p.getBoolean("private", false))
     }
 
     fun setLayout(l: ModuleLayout) { _style.value = _style.value.copy(layout = l); save() }
     fun setShape(s: TileShape) { _style.value = _style.value.copy(shape = s); save() }
     fun setDark(d: Boolean) { _style.value = _style.value.copy(dark = d); save() }
+    fun setLock(v: Boolean) { _security.value = _security.value.copy(lock = v); save() }
+    fun setPrivateScreen(v: Boolean) { _security.value = _security.value.copy(privateScreen = v); save() }
 
     private fun save() {
-        prefs?.edit()?.putString("layout", _style.value.layout.name)?.putString("shape", _style.value.shape.name)?.putBoolean("dark", _style.value.dark)?.apply()
+        prefs?.edit()?.putString("layout", _style.value.layout.name)?.putString("shape", _style.value.shape.name)?.putBoolean("dark", _style.value.dark)
+            ?.putBoolean("lock", _security.value.lock)?.putBoolean("private", _security.value.privateScreen)?.apply()
     }
 }

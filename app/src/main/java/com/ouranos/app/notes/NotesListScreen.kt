@@ -157,7 +157,19 @@ fun NotesListScreen(onMenu: () -> Unit, onOpen: (Long) -> Unit, onNew: (folderId
         var notes = 0
         uris.forEach { uri ->
             runCatching {
-                val text = context.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
+                // Refuse les fichiers trop gros (plus de 5 Mo) pour éviter de bloquer l'appli.
+                val bytes = context.contentResolver.openInputStream(uri)!!.use { input ->
+                    val buf = java.io.ByteArrayOutputStream()
+                    val chunk = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(chunk)
+                        if (n < 0) break
+                        buf.write(chunk, 0, n)
+                        require(buf.size() <= 5 * 1024 * 1024) { "Fichier trop volumineux" }
+                    }
+                    buf.toByteArray()
+                }
+                val text = String(bytes, Charsets.UTF_8)
                 val imported = NotesStore.importJson(text)
                 if (imported != null) notes += imported
                 else {

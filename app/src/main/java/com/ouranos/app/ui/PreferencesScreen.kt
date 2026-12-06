@@ -16,6 +16,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material3.Switch
 import androidx.compose.material.icons.filled.ViewAgenda
@@ -50,6 +52,16 @@ import com.ouranos.app.ui.theme.SkyBackground
 @Composable
 fun PreferencesScreen(onBack: () -> Unit) {
     val style by AppPrefs.style.collectAsState()
+    val security by AppPrefs.security.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var noScreenLock by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (noScreenLock) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { noScreenLock = false },
+            text = { Text("Ton téléphone n'a pas de code, de schéma ou de mot de passe. Configure-en un dans les réglages Android pour pouvoir verrouiller Ouranos.") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { noScreenLock = false }) { Text("OK") } },
+        )
+    }
     val layout by ModulesLayoutStore.state.collectAsState()
     SkyBackground {
         Scaffold(
@@ -81,6 +93,24 @@ fun PreferencesScreen(onBack: () -> Unit) {
                         Switch(checked = style.dark, onCheckedChange = { AppPrefs.setDark(it) })
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                Text("Sécurité", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Glow)
+                SwitchCard(
+                    icon = Icons.Filled.Fingerprint,
+                    title = "Verrouiller l'appli",
+                    subtitle = "Empreinte, visage ou code du téléphone à l'ouverture et après 30 s d'absence",
+                    checked = security.lock,
+                    onChange = { on ->
+                        if (on && !AppLock.deviceIsSecure(context)) noScreenLock = true else AppPrefs.setLock(on)
+                    },
+                )
+                SwitchCard(
+                    icon = Icons.Filled.VisibilityOff,
+                    title = "Écran privé",
+                    subtitle = "Masque le contenu dans les apps récentes et bloque les captures d'écran",
+                    checked = security.privateScreen,
+                    onChange = { AppPrefs.setPrivateScreen(it) },
+                )
                 Spacer(Modifier.height(8.dp))
                 Text("Présentation des modules", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Glow)
                 ModuleLayout.entries.forEach { l ->
@@ -150,6 +180,30 @@ fun PreferencesScreen(onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, color = Color(0xFFDCD9FF),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun SwitchCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f), contentColor = Color.White),
+        modifier = Modifier.fillMaxWidth().clickable { onChange(!checked) },
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(28.dp))
+            Spacer(Modifier.size(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color(0xFFDCD9FF))
+            }
+            Switch(checked = checked, onCheckedChange = onChange)
         }
     }
 }
