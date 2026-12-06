@@ -16,7 +16,8 @@ data class ModuleItem(val moduleId: String) : LayoutItem {
     override val key: String get() = "m:$moduleId"
 }
 
-data class GroupItem(val id: Long, val name: String, val moduleIds: List<String>) : LayoutItem {
+/** Un groupe ; [parentId] non nul = rangé dans un autre groupe. */
+data class GroupItem(val id: Long, val name: String, val moduleIds: List<String>, val parentId: Long? = null) : LayoutItem {
     override val key: String get() = "g:$id"
 }
 
@@ -26,7 +27,29 @@ data class ModulesLayout(
     val names: Map<String, String> = emptyMap(),
     /** Couleurs de fond personnalisées (clé de la tuile -> couleur ARGB). */
     val colors: Map<String, Long> = emptyMap(),
-)
+) {
+    val groups: List<GroupItem> get() = items.filterIsInstance<GroupItem>()
+    fun group(id: Long?) = groups.firstOrNull { it.id == id }
+    /** Éléments affichés sur la page principale. */
+    val topItems: List<LayoutItem> get() = items.filter { it !is GroupItem || it.parentId == null }
+    fun subGroups(id: Long) = groups.filter { it.parentId == id }
+    /** Tous les modules d'un groupe, y compris ceux de ses sous-groupes. */
+    fun allModulesOf(id: Long, seen: Set<Long> = emptySet()): List<String> {
+        if (id in seen) return emptyList()
+        val g = group(id) ?: return emptyList()
+        return g.moduleIds + subGroups(id).flatMap { allModulesOf(it.id, seen + id) }
+    }
+    /** Vrai si [id] est [ancestor] ou rangé (même indirectement) dans [ancestor]. */
+    fun isInside(id: Long, ancestor: Long): Boolean {
+        var cur: Long? = id
+        val seen = mutableSetOf<Long>()
+        while (cur != null && seen.add(cur)) {
+            if (cur == ancestor) return true
+            cur = group(cur)?.parentId
+        }
+        return false
+    }
+}
 
 /** Organisation de la page Modules (groupes, ordre, noms), enregistrée sur le téléphone. */
 object ModulesLayoutStore {
@@ -49,24 +72,55 @@ object ModulesLayoutStore {
         val items = l.items.mapNotNull { item ->
             when (item) {
                 is ModuleItem -> item.takeIf { it.moduleId in known }
-                is GroupItem -> {
-                    val ids = item.moduleIds.filter { it in known }.distinct()
-                    when (ids.size) {
-                        0 -> null
-                        1 -> ModuleItem(ids[0])
-                        else -> item.copy(moduleIds = ids)
-                    }
-                }
+                is GroupItem -> item.copy(moduleIds = item.moduleIds.filter { it in known }.distinct())
             }
         }.toMutableList()
         val placed = items.flatMap { if (it is GroupItem) it.moduleIds else listOf((it as ModuleItem).moduleId) }.toSet()
         moduleIds.filterNot { it in placed }.forEach { items += ModuleItem(it) }
-        return l.copy(items = items, names = l.names.filterKeys { it in known })
+        return normalize(l.copy(items = items, names = l.names.filterKeys { it in known }))
     }
+
+    /**
+     * Range les groupes : un parent disparu ou une boucle renvoie le groupe sur la page principale,
+     * un groupe vide disparaît, un groupe d'un seul module (sans sous-groupe) redevient ce module.
+     */
+    private fun normalize(l: ModulesLayout): ModulesLayout {
+        var items = l.items
+        while (true) {
+            val cur = ModulesLayout(items)
+            val ids = cur.groups.map { it.id }.toSet()
+            // Parents invalides ou boucles
+            var fixed = items.map { item ->
+                if (item is GroupItem && item.parentId != null &&
+                    (item.parentId !in ids || cur.isInside(item.parentId, item.id))
+                ) item.copy(parentId = null) else item
+            }
+            val c2 = ModulesLayout(fixed)
+            val small = c2.groups.firstOrNull { g -> c2.subGroups(g.id).isEmpty() && g.moduleIds.size <= 1 }
+                ?: return l.copy(items = fixed)
+            fixed = fixed.filterNot { it.key == small.key }
+            val lone = small.moduleIds.firstOrNull()
+            if (lone != null) fixed = placeModule(fixed, lone, small.parentId)
+            items = fixed
+        }
+    }
+
+    /** Ajoute un module (déjà retiré ailleurs) dans un groupe, ou sur la page principale si [groupId] est null. */
+    private fun placeModule(items: List<LayoutItem>, moduleId: String, groupId: Long?): List<LayoutItem> =
+        if (groupId == null) items + ModuleItem(moduleId)
+        else items.map { if (it is GroupItem && it.id == groupId) it.copy(moduleIds = it.moduleIds + moduleId) else it }
+
+    private fun withoutModule(items: List<LayoutItem>, moduleId: String): List<LayoutItem> =
+        items.mapNotNull {
+            when (it) {
+                is ModuleItem -> it.takeIf { m -> m.moduleId != moduleId }
+                is GroupItem -> it.copy(moduleIds = it.moduleIds - moduleId)
+            }
+        }
 
     @Synchronized
     private fun update(change: (ModulesLayout) -> ModulesLayout) {
-        val changed = change(_state.value)
+        val changed = change(_state.value).let { normalize(it) }
         val groupKeys = changed.items.filterIsInstance<GroupItem>().map { it.key }.toSet()
         val next = changed.copy(colors = changed.colors.filterKeys { it.startsWith("m:") || it in groupKeys })
         if (next == _state.value) return
@@ -94,9 +148,9 @@ object ModulesLayoutStore {
     }
 
     /**
-     * Lâcher un élément sur un autre :
+     * Lâcher un élément sur un autre (page principale) :
      * module sur module = nouveau groupe ; module sur groupe = ajout au groupe ;
-     * groupe sur un élément = le groupe prend cette place.
+     * groupe sur groupe = le groupe est rangé dans l'autre.
      */
     fun dropOn(dragKey: String, targetKey: String) = update { l ->
         if (dragKey == targetKey) return@update l
@@ -114,12 +168,24 @@ object ModulesLayoutStore {
                 items[ti] = target.copy(moduleIds = target.moduleIds + drag.moduleId)
                 items.remove(drag)
             }
-            else -> {
-                items.remove(drag)
-                items.add(items.indexOf(target).coerceAtLeast(0), drag)
+            drag is GroupItem && target is GroupItem -> {
+                if (l.isInside(target.id, drag.id)) return@update l
+                items[items.indexOf(drag)] = drag.copy(parentId = target.id)
             }
+            else -> return@update l
         }
         l.copy(items = items)
+    }
+
+    /** Déplace un module dans un groupe (null = page principale). */
+    fun moveModule(moduleId: String, toGroup: Long?) = update { l ->
+        l.copy(items = placeModule(withoutModule(l.items, moduleId), moduleId, toGroup))
+    }
+
+    /** Range un groupe dans un autre (null = page principale). Impossible de le ranger dans lui-même. */
+    fun moveGroup(groupId: Long, toParent: Long?) = update { l ->
+        if (toParent != null && l.isInside(toParent, groupId)) return@update l
+        l.copy(items = l.items.map { if (it is GroupItem && it.id == groupId) it.copy(parentId = toParent) else it })
     }
 
     private fun newGroupName(items: List<LayoutItem>): String {
@@ -130,23 +196,20 @@ object ModulesLayoutStore {
         return "Groupe $n"
     }
 
-    /** Sort un module de son groupe ; il se place juste après le groupe. Un groupe d'un seul module disparaît. */
+    /** Sort un module de son groupe : il remonte d'un niveau. */
     fun removeFromGroup(groupId: Long, moduleId: String) = update { l ->
-        val items = l.items.toMutableList()
-        val gi = items.indexOfFirst { it is GroupItem && it.id == groupId }
-        if (gi < 0) return@update l
-        val group = items[gi] as GroupItem
-        val rest = group.moduleIds - moduleId
-        items[gi] = if (rest.size == 1) ModuleItem(rest[0]) else group.copy(moduleIds = rest)
-        items.add(gi + 1, ModuleItem(moduleId))
-        l.copy(items = items)
+        val parent = l.group(groupId)?.parentId
+        l.copy(items = placeModule(withoutModule(l.items, moduleId), moduleId, parent))
     }
 
-    /** Défait un groupe : ses modules reprennent sa place. */
+    /** Défait un groupe : ses modules et sous-groupes remontent d'un niveau. */
     fun ungroup(groupId: Long) = update { l ->
-        l.copy(items = l.items.flatMap { item ->
-            if (item is GroupItem && item.id == groupId) item.moduleIds.map { ModuleItem(it) } else listOf(item)
-        })
+        val g = l.group(groupId) ?: return@update l
+        var items = l.items.filterNot { it.key == g.key }.map {
+            if (it is GroupItem && it.parentId == groupId) it.copy(parentId = g.parentId) else it
+        }
+        g.moduleIds.forEach { items = placeModule(items, it, g.parentId) }
+        l.copy(items = items)
     }
 
     private fun serialize(l: ModulesLayout): String = JSONObject().apply {
@@ -158,6 +221,7 @@ object ModulesLayoutStore {
                         is ModuleItem -> JSONObject().put("type", "module").put("id", item.moduleId)
                         is GroupItem -> JSONObject().put("type", "group").put("id", item.id).put("name", item.name)
                             .put("modules", JSONArray(item.moduleIds))
+                            .apply { item.parentId?.let { put("parent", it) } }
                     }
                 )
             }
@@ -172,7 +236,10 @@ object ModulesLayoutStore {
         val items = (0 until arr.length()).map { arr.getJSONObject(it) }.map { j ->
             if (j.getString("type") == "group") {
                 val m = j.getJSONArray("modules")
-                GroupItem(j.getLong("id"), j.getString("name"), (0 until m.length()).map { m.getString(it) })
+                GroupItem(
+                    j.getLong("id"), j.getString("name"), (0 until m.length()).map { m.getString(it) },
+                    if (j.has("parent")) j.getLong("parent") else null,
+                )
             } else ModuleItem(j.getString("id"))
         }
         val n = o.optJSONObject("names") ?: JSONObject()

@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Restore
@@ -57,14 +56,6 @@ fun PreferencesScreen(onBack: () -> Unit) {
     val style by AppPrefs.style.collectAsState()
     val security by AppPrefs.security.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
-    var noScreenLock by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    if (noScreenLock) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { noScreenLock = false },
-            text = { Text("Ton téléphone n'a pas de code, de schéma ou de mot de passe. Configure-en un dans les réglages Android pour pouvoir verrouiller Ouranos.") },
-            confirmButton = { androidx.compose.material3.TextButton(onClick = { noScreenLock = false }) { Text("OK") } },
-        )
-    }
     val layout by ModulesLayoutStore.state.collectAsState()
     SkyBackground {
         Scaffold(
@@ -98,15 +89,6 @@ fun PreferencesScreen(onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Text("Sécurité", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Glow)
-                SwitchCard(
-                    icon = Icons.Filled.Fingerprint,
-                    title = "Verrouiller l'appli",
-                    subtitle = "Empreinte, visage ou code du téléphone à l'ouverture et après 30 s d'absence",
-                    checked = security.lock,
-                    onChange = { on ->
-                        if (on && !AppLock.deviceIsSecure(context)) noScreenLock = true else AppPrefs.setLock(on)
-                    },
-                )
                 SwitchCard(
                     icon = Icons.Filled.VisibilityOff,
                     title = "Écran privé",

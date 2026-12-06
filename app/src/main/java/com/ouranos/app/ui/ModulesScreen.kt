@@ -3,6 +3,9 @@ package com.ouranos.app.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
@@ -111,8 +114,8 @@ private fun ModulesLayout.nameOfId(id: String) = moduleById(id)?.let { nameOf(it
 
 /** Groupes d'abord (par ordre alphabétique), puis modules seuls (par ordre alphabétique). */
 private fun ModulesLayout.sortedItems(): List<LayoutItem> =
-    items.filterIsInstance<GroupItem>().sortedWith(compareBy(frenchOrder) { it.name }) +
-        items.filterIsInstance<ModuleItem>().sortedWith(compareBy(frenchOrder) { nameOfId(it.moduleId) })
+    topItems.filterIsInstance<GroupItem>().sortedWith(compareBy(frenchOrder) { it.name }) +
+        topItems.filterIsInstance<ModuleItem>().sortedWith(compareBy(frenchOrder) { nameOfId(it.moduleId) })
 
 private fun ModulesLayout.sortedIds(ids: List<String>) = ids.sortedWith(compareBy(frenchOrder) { nameOfId(it) })
 
@@ -123,6 +126,13 @@ private data class ColorTarget(val key: String, val name: String)
 private sealed interface RenameTarget {
     data class Module(val module: AppModule, val current: String) : RenameTarget
     data class Group(val id: Long, val current: String) : RenameTarget
+}
+
+/** Ce qu'on déplace vers un autre groupe. */
+private sealed interface MoveTarget {
+    val name: String
+    data class Module(val moduleId: String, override val name: String) : MoveTarget
+    data class Group(val id: Long, override val name: String) : MoveTarget
 }
 
 @Composable
@@ -138,6 +148,7 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
     var openGroupId by rememberSaveable { mutableStateOf<Long?>(null) }
     var renaming by remember { mutableStateOf<RenameTarget?>(null) }
     var coloring by remember { mutableStateOf<ColorTarget?>(null) }
+    var moving by remember { mutableStateOf<MoveTarget?>(null) }
 
     // État du glisser-déposer
     val bounds = remember { mutableStateMapOf<String, Rect>() }
@@ -297,12 +308,15 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                                     DropdownMenuItem(text = { Text("Couleur") }, onClick = {
                                         menuKey = null; coloring = ColorTarget(item.key, layout.nameOf(m))
                                     })
+                                    if (layout.groups.isNotEmpty()) DropdownMenuItem(text = { Text("Ranger dans un groupe") }, onClick = {
+                                        menuKey = null; moving = MoveTarget.Module(m.id, layout.nameOf(m))
+                                    })
                                 }
                             }
                             is GroupItem -> {
                                 val bg = layout.colorOf(item.key)
                                 TileCard(highlighted, bg, onClick = { openGroupId = item.id }) {
-                                    TileLabel(item.name) { GroupIcons(item.moduleIds, contentFor(bg)) }
+                                    TileLabel(item.name) { GroupIcons(layout.allModulesOf(item.id), contentFor(bg)) }
                                 }
                                 if (menuKey == item.key) DropdownMenu(expanded = true, onDismissRequest = { menuKey = null }) {
                                     DropdownMenuItem(text = { Text("Renommer") }, onClick = {
@@ -310,6 +324,9 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                                     })
                                     DropdownMenuItem(text = { Text("Couleur") }, onClick = {
                                         menuKey = null; coloring = ColorTarget(item.key, item.name)
+                                    })
+                                    if (layout.groups.size > 1) DropdownMenuItem(text = { Text("Ranger dans un groupe") }, onClick = {
+                                        menuKey = null; moving = MoveTarget.Group(item.id, item.name)
                                     })
                                     DropdownMenuItem(text = { Text("Défaire le groupe") }, onClick = {
                                         menuKey = null; ModulesLayoutStore.ungroup(item.id)
@@ -324,13 +341,18 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
     }
 
     // Contenu d'un groupe ouvert
-    val group = layout.items.firstOrNull { it is GroupItem && it.id == openGroupId } as GroupItem?
+    val group = layout.group(openGroupId)
     if (openGroupId != null && group == null) openGroupId = null
     group?.let { g ->
         Dialog(onDismissRequest = { openGroupId = null }) {
             Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (g.parentId != null) {
+                            IconButton(onClick = { openGroupId = g.parentId }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Groupe parent")
+                            }
+                        }
                         Text(
                             g.name,
                             style = MaterialTheme.typography.titleLarge,
@@ -347,6 +369,31 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                     }
                     Spacer(Modifier.height(8.dp))
                     ModuleGrid(Modifier.heightIn(max = 480.dp), padding = PaddingValues(4.dp)) {
+                        items(layout.subGroups(g.id).sortedWith(compareBy(frenchOrder) { it.name }), key = { it.key }) { sub ->
+                            SubGroupTile(
+                                group = sub,
+                                color = layout.colorOf(sub.key),
+                                moduleIds = layout.allModulesOf(sub.id),
+                                onClick = { openGroupId = sub.id },
+                                menu = { close ->
+                                    DropdownMenuItem(text = { Text("Renommer") }, onClick = {
+                                        close(); renaming = RenameTarget.Group(sub.id, sub.name)
+                                    })
+                                    DropdownMenuItem(text = { Text("Couleur") }, onClick = {
+                                        close(); coloring = ColorTarget(sub.key, sub.name)
+                                    })
+                                    DropdownMenuItem(text = { Text("Déplacer vers…") }, onClick = {
+                                        close(); moving = MoveTarget.Group(sub.id, sub.name)
+                                    })
+                                    DropdownMenuItem(text = { Text("Sortir du groupe") }, onClick = {
+                                        close(); ModulesLayoutStore.moveGroup(sub.id, g.parentId)
+                                    })
+                                    DropdownMenuItem(text = { Text("Défaire le groupe") }, onClick = {
+                                        close(); ModulesLayoutStore.ungroup(sub.id)
+                                    })
+                                },
+                            )
+                        }
                         items(layout.sortedIds(g.moduleIds), key = { it }) { id ->
                             val m = moduleById(id) ?: return@items
                             SimpleModuleTile(
@@ -361,6 +408,9 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                                     DropdownMenuItem(text = { Text("Couleur") }, onClick = {
                                         close(); coloring = ColorTarget("m:${m.id}", layout.nameOf(m))
                                     })
+                                    DropdownMenuItem(text = { Text("Déplacer vers…") }, onClick = {
+                                        close(); moving = MoveTarget.Module(m.id, layout.nameOf(m))
+                                    })
                                     DropdownMenuItem(text = { Text("Sortir du groupe") }, onClick = {
                                         close(); ModulesLayoutStore.removeFromGroup(g.id, m.id)
                                     })
@@ -370,6 +420,16 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                     }
                 }
             }
+        }
+    }
+
+    moving?.let { target ->
+        MoveDialog(target, layout, onDismiss = { moving = null }) { dest ->
+            when (target) {
+                is MoveTarget.Module -> ModulesLayoutStore.moveModule(target.moduleId, dest)
+                is MoveTarget.Group -> ModulesLayoutStore.moveGroup(target.id, dest)
+            }
+            moving = null
         }
     }
 
@@ -402,7 +462,10 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
 }
 
 private fun hoverKeyFor(key: String, center: Offset, bounds: Map<String, Rect>, layout: ModulesLayout): String? {
-    return layout.items.map { it.key }.firstOrNull { it != key && bounds[it]?.contains(center) == true }
+    // Un groupe ne peut être lâché que sur un autre groupe.
+    return layout.topItems.map { it.key }
+        .filter { !key.startsWith("g:") || it.startsWith("g:") }
+        .firstOrNull { it != key && bounds[it]?.contains(center) == true }
 }
 
 @Composable
@@ -485,6 +548,67 @@ private fun GroupIcons(moduleIds: List<String>, tint: Color) {
                 }
             }
         }
+    }
+}
+
+/** Choix du groupe de destination (ou la page principale). */
+@Composable
+private fun MoveDialog(target: MoveTarget, layout: ModulesLayout, onDismiss: () -> Unit, onChoose: (Long?) -> Unit) {
+    // Chemin complet d'un groupe, ex. « Médecine › Calculs ».
+    fun path(g: GroupItem): String {
+        val names = mutableListOf(g.name)
+        var cur = layout.group(g.parentId)
+        val seen = mutableSetOf(g.id)
+        while (cur != null && seen.add(cur.id)) { names.add(0, cur.name); cur = layout.group(cur.parentId) }
+        return names.joinToString(" › ")
+    }
+    val choices = layout.groups
+        .filter { g -> target !is MoveTarget.Group || !layout.isInside(g.id, target.id) }
+        .map { it.id to path(it) }
+        .sortedWith(compareBy(frenchOrder) { it.second })
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Déplacer « ${target.name} »") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                Text(
+                    "Page principale (aucun groupe)",
+                    modifier = Modifier.fillMaxWidth().clickable { onChoose(null) }.padding(vertical = 12.dp),
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                )
+                choices.forEach { (id, label) ->
+                    Text(label, modifier = Modifier.fillMaxWidth().clickable { onChoose(id) }.padding(vertical = 12.dp))
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
+    )
+}
+
+/** Tuile d'un sous-groupe dans un groupe ouvert. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SubGroupTile(
+    group: GroupItem,
+    color: Color,
+    moduleIds: List<String>,
+    onClick: () -> Unit,
+    menu: @Composable (close: () -> Unit) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    Box {
+        Card(
+            shape = RoundedCornerShape(LocalModuleStyle.current.shape.radius.dp),
+            modifier = Modifier.fillMaxWidth().aspectRatio(LocalModuleStyle.current.layout.aspect).combinedClickable(
+                onClick = onClick,
+                onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); expanded = true },
+            ),
+            colors = CardDefaults.cardColors(containerColor = color, contentColor = contentFor(color)),
+        ) {
+            TileLabel(group.name) { GroupIcons(moduleIds, contentFor(color)) }
+        }
+        if (expanded) DropdownMenu(expanded = true, onDismissRequest = { expanded = false }) { menu { expanded = false } }
     }
 }
 
