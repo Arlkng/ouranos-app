@@ -64,6 +64,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import java.time.LocalDate
+import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -161,7 +162,10 @@ private fun RepCountHome(
     onOpenRecords: () -> Unit,
     onOpenExercise: (Long?) -> Unit,
 ) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // Les onglets se suivent dans un pager : glisser à gauche ou à droite pour changer de page.
+    val pager = androidx.compose.foundation.pager.rememberPagerState { Tab.entries.size }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val tab = pager.currentPage
     val current = Tab.entries[tab]
     Scaffold(
         topBar = {
@@ -185,7 +189,7 @@ private fun RepCountHome(
             NavigationBar {
                 Tab.entries.forEachIndexed { i, t ->
                     NavigationBarItem(
-                        selected = tab == i, onClick = { tab = i },
+                        selected = tab == i, onClick = { scope.launch { pager.animateScrollToPage(i) } },
                         icon = { Icon(t.icon, contentDescription = null) },
                         label = { Text(t.label, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                     )
@@ -200,12 +204,18 @@ private fun RepCountHome(
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            when (current) {
+        androidx.compose.foundation.pager.HorizontalPager(
+            state = pager,
+            modifier = Modifier.fillMaxSize().padding(padding),
+            beyondViewportPageCount = 1,
+        ) { page ->
+            Box(Modifier.fillMaxSize()) {
+            when (Tab.entries[page]) {
                 Tab.JOURNAL -> JournalTab(onOpenWorkout)
                 Tab.ROUTINES -> RoutinesTab(onOpenRoutine)
                 Tab.STATS -> StatsTab(onOpenWeight, onOpenMeasures, onOpenRecords, onOpenExercise)
                 Tab.NUTRITION -> NutritionTab()
+            }
             }
         }
     }
