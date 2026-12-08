@@ -31,7 +31,15 @@ jobs:
             exit 1
           fi
           mkdir -p signing
-          echo "$OURANOS_KEYSTORE_BASE64" | base64 --decode > signing/ouranos.jks
+          # Retire les espaces et retours à la ligne ajoutés par le copier-coller.
+          if ! printf '%s' "$OURANOS_KEYSTORE_BASE64" | tr -d ' \r\n\t' | base64 --decode > signing/ouranos.jks; then
+            echo "::error::Le secret OURANOS_KEYSTORE_BASE64 n'est pas un texte base64 valide : recolle tout le contenu du fichier cle-signature-base64.txt."
+            exit 1
+          fi
+          if ! keytool -list -keystore signing/ouranos.jks -storepass "$OURANOS_KEYSTORE_PASSWORD" -alias ouranos > /dev/null; then
+            echo "::error::La clé est illisible : vérifie que OURANOS_KEYSTORE_BASE64 est complet et que OURANOS_KEYSTORE_PASSWORD est le bon mot de passe."
+            exit 1
+          fi
 
       - name: Compiler
         env:
