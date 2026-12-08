@@ -86,9 +86,17 @@ internal fun StatsTab(onOpenWeight: () -> Unit, onOpenMeasures: () -> Unit, onOp
     val allSets = data.workouts.flatMap { w -> w.entries.flatMap { it.sets } }
     val volume = allSets.sumOf { (it.weightValue ?: 0.0) * (it.repsValue ?: 0) }
     val tracked = data.workouts.flatMap { w -> w.entries.map { it.exerciseId } }.distinct()
-        .mapNotNull { id -> data.exercise(id)?.let { it to RepCountStore.history(id) } }
-        .filter { it.second.isNotEmpty() }
-        .sortedByDescending { it.second.last().date }
+        .mapNotNull { id ->
+            data.exercise(id)?.let { ex ->
+                if (ex.cardio) RepCountStore.runHistory(id).takeIf { it.isNotEmpty() }?.let { runs ->
+                    Triple(ex, runs.last().date, "Plus longue ${km(runs.maxOf { it.km })} · Meilleure allure ${pace(runs.minOf { it.pace })}")
+                }
+                else RepCountStore.history(id).takeIf { it.isNotEmpty() }?.let { h ->
+                    Triple(ex, h.last().date, "Record ${kg(h.maxOf { it.weight })} · Dernière ${kg(h.last().weight)}")
+                }
+            }
+        }
+        .sortedByDescending { it.second }
     val weights = remember(data) { RepCountStore.weightHistory() }
     val fats = remember(data) { RepCountStore.fatHistory() }
     val records = remember(data) { RepCountStore.records() }
@@ -140,12 +148,12 @@ internal fun StatsTab(onOpenWeight: () -> Unit, onOpenMeasures: () -> Unit, onOp
             Text("Progression par exercice", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
         }
         if (tracked.isEmpty()) item { Text("Les exercices avec un poids enregistré apparaîtront ici.", style = MaterialTheme.typography.bodyMedium) }
-        items(tracked, key = { it.first.id }) { (ex, hist) ->
+        items(tracked, key = { it.first.id }) { (ex, _, summary) ->
             Card(Modifier.fillMaxWidth().clickable { chartFor = ex.id }) {
                 ListItem(
                     colors = clearItem,
                     headlineContent = { Text(ex.name) },
-                    supportingContent = { Text("Record ${kg(hist.maxOf { it.weight })} · Dernière ${kg(hist.last().weight)}") },
+                    supportingContent = { Text(summary) },
                     trailingContent = { Icon(Icons.Filled.BarChart, contentDescription = "Voir le graphique") },
                 )
             }
@@ -397,10 +405,17 @@ internal fun RecordsScreen(onBack: () -> Unit) {
                                 Icon(Icons.Filled.EmojiEvents, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             }
                             Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (r.exercise.cardio) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                RecordCell("Plus longue", r.longestRun?.let { km(it.km) } ?: "—", Modifier.weight(1f))
+                                RecordCell("Meilleure allure", r.fastestRun?.let { pace(it.pace) } ?: "—", Modifier.weight(1f))
+                                RecordCell("Plus long temps", r.longestTime?.let { duration(it.seconds) } ?: "—", Modifier.weight(1f))
+                            } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 RecordCell("Charge max", r.maxWeight?.let { w -> kg(w) + (r.maxWeightReps?.let { " × $it" } ?: "") } ?: "—", Modifier.weight(1f))
                                 RecordCell("1RM estimé", r.best1Rm?.let { kg(round1(it)) } ?: "—", Modifier.weight(1f))
                                 RecordCell("Reps max", r.maxReps?.toString() ?: "—", Modifier.weight(1f))
+                            }
+                            r.fastestRun?.let {
+                                Text("Meilleure allure le ${shortDate.format(it.date.zoned())} (${km(it.km)} en ${duration(it.seconds)})", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 6.dp))
                             }
                             r.maxWeightDate?.let {
                                 Text("Charge max le ${shortDate.format(it.zoned())}", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 6.dp))
@@ -416,7 +431,14 @@ internal fun RecordsScreen(onBack: () -> Unit) {
             onDismissRequest = { detail = null },
             title = { Text(r.exercise.name) },
             text = {
-                LazyColumn {
+                if (r.exercise.cardio) Column {
+                    Text("${r.runs.size} course${if (r.runs.size > 1) "s" else ""} · ${km(r.runs.sumOf { it.km })} au total", style = MaterialTheme.typography.bodyMedium)
+                    r.longestRun?.let { Text("Plus longue : ${km(it.km)} le ${shortDate.format(it.date.zoned())}", style = MaterialTheme.typography.bodyMedium) }
+                    r.fastestRun?.let { Text("Meilleure allure : ${pace(it.pace)} le ${shortDate.format(it.date.zoned())}", style = MaterialTheme.typography.bodyMedium) }
+                    r.longestTime?.let { Text("Plus long temps : ${duration(it.seconds)} le ${shortDate.format(it.date.zoned())}", style = MaterialTheme.typography.bodyMedium) }
+                    Spacer(Modifier.height(12.dp))
+                    RunCharts(r.runs)
+                } else LazyColumn {
                     item {
                         r.bestSetVolume?.let { Text("Meilleure série (poids × reps) : ${kg(round1(it))}", style = MaterialTheme.typography.bodyMedium) }
                         r.best1Rm?.let { Text("1RM estimé (Epley) : ${kg(round1(it))}", style = MaterialTheme.typography.bodyMedium) }

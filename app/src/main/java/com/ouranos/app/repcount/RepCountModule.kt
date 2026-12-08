@@ -245,8 +245,15 @@ private fun JournalTab(onOpen: (Long) -> Unit) {
                             val name = data.exercise(e.exerciseId)?.name ?: "Exercice supprimé"
                             val n = e.sets.size
                             val best = e.sets.mapNotNull { it.weightValue }.maxOrNull()
+                            val dist = e.sets.mapNotNull { it.distanceValue }.sum()
+                            val secs = e.sets.mapNotNull { it.durationSeconds }.sum()
                             Text(
-                                "• $name — $n série${if (n > 1) "s" else ""}" + (best?.let { " · ${kg(it)}" } ?: ""),
+                                if (data.exercise(e.exerciseId)?.cardio == true)
+                                    "• $name" + listOfNotNull(
+                                        km(dist).takeIf { dist > 0 }, duration(secs).takeIf { secs > 0 },
+                                        pace(secs / dist).takeIf { dist > 0 && secs > 0 },
+                                    ).joinToString(" · ", prefix = " — ").takeIf { dist > 0 || secs > 0 }.orEmpty()
+                                else "• $name — $n série${if (n > 1) "s" else ""}" + (best?.let { " · ${kg(it)}" } ?: ""),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
