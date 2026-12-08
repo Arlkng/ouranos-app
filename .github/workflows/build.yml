@@ -48,6 +48,8 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
           cp app/build/outputs/apk/release/app-release.apk ouranos.apk
+          # Même numéro que dans app/build.gradle.kts (+100 par rapport à l'ancien dépôt).
+          echo "NUMERO=$((GITHUB_RUN_NUMBER + 100))" >> "$GITHUB_ENV"
 
       - name: Effacer la clé de signature du serveur
         if: always()
@@ -56,8 +58,8 @@ jobs:
       - name: Publier la version
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.${{ github.run_number }}
-          name: Ouranos 0.1.${{ github.run_number }}
+          tag_name: v0.1.${{ env.NUMERO }}
+          name: Ouranos 0.1.${{ env.NUMERO }}
           body: "Télécharge **ouranos.apk** ci-dessous et ouvre-le sur ton téléphone pour installer ou mettre à jour l'appli."
           files: ouranos.apk
           make_latest: true

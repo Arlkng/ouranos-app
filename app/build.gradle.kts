@@ -13,8 +13,10 @@ android {
         minSdk = 26
         targetSdk = 35
         // Le numéro de version augmente à chaque compilation GitHub, pour que les mises à jour s'installent.
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.1.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
+        // +100 : le dépôt ouranos-app repart de 1, alors que l'ancien dépôt était déjà à 0.1.36.
+        val numero = (System.getenv("GITHUB_RUN_NUMBER") ?: "0").toInt() + 100
+        versionCode = numero
+        versionName = "0.1.$numero"
     }
 
     signingConfigs {
