@@ -38,6 +38,9 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
@@ -149,6 +152,8 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
     var renaming by remember { mutableStateOf<RenameTarget?>(null) }
     var coloring by remember { mutableStateOf<ColorTarget?>(null) }
     var moving by remember { mutableStateOf<MoveTarget?>(null) }
+    var showLibrary by rememberSaveable { mutableStateOf(false) }
+    val hasNew = allModules.any { it.id !in layout.known }
 
     // État du glisser-déposer
     val bounds = remember { mutableStateMapOf<String, Rect>() }
@@ -184,7 +189,15 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
     SkyBackground {
         Scaffold(
             containerColor = Color.Transparent,
-            topBar = { SkyTopBar(onMenu, "Modules") },
+            topBar = {
+                SkyTopBar(onMenu, "Modules") {
+                    IconButton(onClick = { showLibrary = true }) {
+                        BadgedBox(badge = { if (hasNew) Badge() }) {
+                            Icon(Icons.Filled.Add, contentDescription = "Ajouter des modules")
+                        }
+                    }
+                }
+            },
             bottomBar = {
                 OutlinedTextField(
                     value = query,
@@ -228,8 +241,28 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                                     DropdownMenuItem(text = { Text("Couleur") }, onClick = {
                                         close(); coloring = ColorTarget("m:${m.id}", layout.nameOf(m))
                                     })
+                                    DropdownMenuItem(text = { Text("Retirer de ce téléphone") }, onClick = {
+                                        close(); ModulesLayoutStore.removeModule(m.id)
+                                    })
                                 },
                             )
+                        }
+                    }
+                }
+                return@Scaffold
+            }
+
+            if (layout.items.isEmpty()) {
+                Box(Modifier.fillMaxSize().padding(padding).padding(32.dp), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Aucun module pour l'instant", style = MaterialTheme.typography.titleMedium, color = Glow)
+                        Spacer(Modifier.height(8.dp))
+                        Text("Appuie sur + en haut à droite pour en ajouter.", textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(16.dp))
+                        androidx.compose.material3.FilledTonalButton(onClick = { showLibrary = true }) {
+                            Icon(Icons.Filled.Add, contentDescription = null)
+                            Spacer(Modifier.size(8.dp))
+                            Text("Ajouter des modules")
                         }
                     }
                 }
@@ -310,6 +343,9 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                                     })
                                     if (layout.groups.isNotEmpty()) DropdownMenuItem(text = { Text("Ranger dans un groupe") }, onClick = {
                                         menuKey = null; moving = MoveTarget.Module(m.id, layout.nameOf(m))
+                                    })
+                                    DropdownMenuItem(text = { Text("Retirer de ce téléphone") }, onClick = {
+                                        menuKey = null; ModulesLayoutStore.removeModule(m.id)
                                     })
                                 }
                             }
@@ -414,6 +450,9 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
                                     DropdownMenuItem(text = { Text("Sortir du groupe") }, onClick = {
                                         close(); ModulesLayoutStore.removeFromGroup(g.id, m.id)
                                     })
+                                    DropdownMenuItem(text = { Text("Retirer de ce téléphone") }, onClick = {
+                                        close(); ModulesLayoutStore.removeModule(m.id)
+                                    })
                                 },
                             )
                         }
@@ -422,6 +461,8 @@ private fun ModulesContent(onMenu: () -> Unit, onOpen: (AppModule) -> Unit) {
             }
         }
     }
+
+    if (showLibrary) ModuleLibraryDialog(layout, onDismiss = { showLibrary = false })
 
     moving?.let { target ->
         MoveDialog(target, layout, onDismiss = { moving = null }) { dest ->

@@ -27,7 +27,12 @@ data class ModulesLayout(
     val names: Map<String, String> = emptyMap(),
     /** Couleurs de fond personnalisées (clé de la tuile -> couleur ARGB). */
     val colors: Map<String, Long> = emptyMap(),
+    /** Modules que ce téléphone a déjà vus dans la bibliothèque ; les autres sont marqués « Nouveau ». */
+    val known: Set<String> = emptySet(),
 ) {
+    /** Modules ajoutés sur ce téléphone (sur la page principale ou dans un groupe). */
+    val installedIds: Set<String>
+        get() = items.flatMap { if (it is GroupItem) it.moduleIds else listOf((it as ModuleItem).moduleId) }.toSet()
     val groups: List<GroupItem> get() = items.filterIsInstance<GroupItem>()
     fun group(id: Long?) = groups.firstOrNull { it.id == id }
     /** Éléments affichés sur la page principale. */
@@ -62,12 +67,25 @@ object ModulesLayoutStore {
         if (file != null) return
         val f = File(context.applicationContext.filesDir, "modules_layout.json")
         file = f
-        val loaded = runCatching { if (f.exists()) parse(f.readText()) else ModulesLayout() }.getOrElse { ModulesLayout() }
-        _state.value = sync(loaded, moduleIds)
+        val text = runCatching { if (f.exists()) f.readText() else null }.getOrNull()
+        val parsed = text?.let { runCatching { parse(it) }.getOrNull() }
+        _state.value = when {
+            // Première installation : aucun module, on les ajoute avec le bouton +.
+            text == null -> ModulesLayout(known = moduleIds.toSet())
+            // Fichier illisible : on repart de zéro mais en gardant tous les modules visibles.
+            parsed == null -> sync(ModulesLayout(), moduleIds, addMissing = true).copy(known = moduleIds.toSet())
+            // Ancienne version de l'appli (avant la bibliothèque) : tous les modules restent affichés.
+            !parsed.second -> sync(parsed.first, moduleIds, addMissing = true).copy(known = moduleIds.toSet())
+            else -> sync(parsed.first, moduleIds, addMissing = false)
+        }
+        if (text == null || parsed == null || !parsed.second) save(f, _state.value)
     }
 
-    /** Ajoute les nouveaux modules et retire ceux qui n'existent plus. */
-    private fun sync(l: ModulesLayout, moduleIds: List<String>): ModulesLayout {
+    /**
+     * Retire les modules qui n'existent plus. Avec [addMissing], ajoute aussi sur la page principale
+     * les modules qui n'y sont pas encore (comportement d'avant la bibliothèque).
+     */
+    private fun sync(l: ModulesLayout, moduleIds: List<String>, addMissing: Boolean): ModulesLayout {
         val known = moduleIds.toSet()
         val items = l.items.mapNotNull { item ->
             when (item) {
@@ -76,8 +94,8 @@ object ModulesLayoutStore {
             }
         }.toMutableList()
         val placed = items.flatMap { if (it is GroupItem) it.moduleIds else listOf((it as ModuleItem).moduleId) }.toSet()
-        moduleIds.filterNot { it in placed }.forEach { items += ModuleItem(it) }
-        return normalize(l.copy(items = items, names = l.names.filterKeys { it in known }))
+        if (addMissing) moduleIds.filterNot { it in placed }.forEach { items += ModuleItem(it) }
+        return normalize(l.copy(items = items, names = l.names.filterKeys { it in known }, known = l.known.filter { it in known }.toSet()))
     }
 
     /**
@@ -125,12 +143,28 @@ object ModulesLayoutStore {
         val next = changed.copy(colors = changed.colors.filterKeys { it.startsWith("m:") || it in groupKeys })
         if (next == _state.value) return
         _state.value = next
-        file?.let { f ->
-            val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(serialize(next))
-            tmp.renameTo(f)
-        }
+        file?.let { save(it, next) }
     }
+
+    private fun save(f: File, l: ModulesLayout) {
+        val tmp = File(f.parentFile, f.name + ".tmp")
+        tmp.writeText(serialize(l))
+        tmp.renameTo(f)
+    }
+
+    /** Ajoute un module depuis la bibliothèque, sur la page principale. */
+    fun addModule(moduleId: String) = update { l ->
+        if (moduleId in l.installedIds) l
+        else l.copy(items = l.items + ModuleItem(moduleId), known = l.known + moduleId)
+    }
+
+    /** Retire un module de ce téléphone (ses données sont gardées si on le remet plus tard). */
+    fun removeModule(moduleId: String) = update { l ->
+        l.copy(items = withoutModule(l.items, moduleId), colors = l.colors - "m:$moduleId")
+    }
+
+    /** Les modules affichés dans la bibliothèque ne sont plus « nouveaux ». */
+    fun markSeen(moduleIds: Collection<String>) = update { l -> l.copy(known = l.known + moduleIds) }
 
     fun renameModule(moduleId: String, name: String) = update {
         val n = name.trim()
@@ -213,7 +247,7 @@ object ModulesLayoutStore {
     }
 
     private fun serialize(l: ModulesLayout): String = JSONObject().apply {
-        put("version", 1)
+        put("version", 2)
         put("items", JSONArray().apply {
             l.items.forEach { item ->
                 put(
@@ -228,9 +262,11 @@ object ModulesLayoutStore {
         })
         put("names", JSONObject(l.names))
         put("colors", JSONObject().apply { l.colors.forEach { (k, v) -> put(k, v) } })
+        put("known", JSONArray(l.known.toList()))
     }.toString()
 
-    private fun parse(text: String): ModulesLayout {
+    /** Renvoie l'organisation lue, et vrai si le fichier vient d'une version qui a la bibliothèque. */
+    private fun parse(text: String): Pair<ModulesLayout, Boolean> {
         val o = JSONObject(text)
         val arr = o.optJSONArray("items") ?: JSONArray()
         val items = (0 until arr.length()).map { arr.getJSONObject(it) }.map { j ->
@@ -244,10 +280,12 @@ object ModulesLayoutStore {
         }
         val n = o.optJSONObject("names") ?: JSONObject()
         val c = o.optJSONObject("colors") ?: JSONObject()
+        val k = o.optJSONArray("known")
         return ModulesLayout(
             items,
             n.keys().asSequence().associateWith { n.getString(it) },
             c.keys().asSequence().associateWith { c.getLong(it) },
-        )
+            k?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() } ?: emptySet(),
+        ) to (k != null)
     }
 }

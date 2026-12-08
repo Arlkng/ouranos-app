@@ -269,7 +269,7 @@ fun HomeScreen(onMenu: () -> Unit, onModules: () -> Unit, onOpenModule: (String)
                     Spacer(Modifier.size(8.dp))
                     Text("Voir les modules")
                 }
-                val recentModules = recent.mapNotNull { id -> allModules.find { it.id == id } }
+                val recentModules = recent.filter { it in layout.installedIds }.mapNotNull { id -> allModules.find { it.id == id } }
                 if (recentModules.isNotEmpty()) {
                     Spacer(Modifier.height(32.dp))
                     Text("Ouverts récemment", style = MaterialTheme.typography.titleSmall, color = Glow)
