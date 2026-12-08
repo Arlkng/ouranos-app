@@ -21,29 +21,17 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Vérifier le mot de passe de signature
+      - name: Récupérer la clé de signature depuis les Secrets
         env:
+          OURANOS_KEYSTORE_BASE64: ${{ secrets.OURANOS_KEYSTORE_BASE64 }}
           OURANOS_KEYSTORE_PASSWORD: ${{ secrets.OURANOS_KEYSTORE_PASSWORD }}
         run: |
-          if [ -z "$OURANOS_KEYSTORE_PASSWORD" ]; then
-            echo "::error::Ajoute le secret OURANOS_KEYSTORE_PASSWORD dans Settings > Secrets and variables > Actions."
+          if [ -z "$OURANOS_KEYSTORE_BASE64" ] || [ -z "$OURANOS_KEYSTORE_PASSWORD" ]; then
+            echo "::error::Ajoute les secrets OURANOS_KEYSTORE_BASE64 et OURANOS_KEYSTORE_PASSWORD dans Settings > Secrets and variables > Actions."
             exit 1
           fi
-
-      - name: Créer la clé de signature (une seule fois)
-        env:
-          OURANOS_KEYSTORE_PASSWORD: ${{ secrets.OURANOS_KEYSTORE_PASSWORD }}
-        run: |
-          if [ ! -f signing/ouranos.jks ]; then
-            mkdir -p signing
-            keytool -genkeypair -keystore signing/ouranos.jks -alias ouranos -keyalg RSA -keysize 2048 \
-              -validity 36500 -storepass "$OURANOS_KEYSTORE_PASSWORD" -keypass "$OURANOS_KEYSTORE_PASSWORD" -dname "CN=Ouranos"
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add signing/ouranos.jks
-            git commit -m "Ajoute la clé de signature de l'appli [skip ci]"
-            git push
-          fi
+          mkdir -p signing
+          echo "$OURANOS_KEYSTORE_BASE64" | base64 --decode > signing/ouranos.jks
 
       - name: Compiler
         env:
@@ -52,6 +40,10 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --stacktrace
           cp app/build/outputs/apk/release/app-release.apk ouranos.apk
+
+      - name: Effacer la clé de signature du serveur
+        if: always()
+        run: rm -f signing/ouranos.jks
 
       - name: Publier la version
         uses: softprops/action-gh-release@v2

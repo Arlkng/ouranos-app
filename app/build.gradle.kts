@@ -20,6 +20,7 @@ android {
     signingConfigs {
         create("perso") {
             // Clé de signature fixe : chaque nouvelle version remplace l'ancienne sans désinstaller.
+            // Le fichier n'est jamais dans le dépôt : GitHub Actions le recrée depuis le secret OURANOS_KEYSTORE_BASE64.
             storeFile = rootProject.file("signing/ouranos.jks")
             storePassword = System.getenv("OURANOS_KEYSTORE_PASSWORD")
             keyAlias = "ouranos"
