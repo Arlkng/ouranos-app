@@ -165,3 +165,39 @@ val PressionArterielleMoyenne = CalcSpec(
         )
     )
 }
+
+// ---------- PSE d'héparine non fractionnée (HNF) ----------
+private val hnfUi = CalcField("ui", "Héparine dans la seringue", "UI")
+private val hnfVol = CalcField("vol", "Volume total de la seringue", "mL")
+private val hnfDose = CalcField("dose", "Posologie journalière", "UI/24 h")
+
+val PseHeparine = CalcSpec(
+    title = "PSE d'HNF",
+    sections = listOf(
+        CalcSection("Composition de la seringue", listOf(hnfUi, hnfVol)),
+        CalcSection("Prescription", listOf(hnfDose)),
+    ),
+    note = "Concentration = UI ÷ volume. Débit (mL/h) = posologie (UI/24 h) ÷ 24 ÷ concentration. " +
+        "Exemple : 25 000 UI dans 50 mL (500 UI/mL) pour 20 000 UI/24 h → 1,7 mL/h.",
+) { v, _ ->
+    missing(v, hnfUi, hnfVol, hnfDose)?.let { return@CalcSpec it }
+    val ui = v["ui"]!!
+    val vol = v["vol"]!!
+    val dose = v["dose"]!!
+    if (ui <= 0 || vol <= 0 || dose <= 0) return@CalcSpec CalcOutcome.Missing("Les valeurs doivent être supérieures à 0")
+    val conc = ui / vol
+    val uiH = dose / 24.0
+    val debit = uiH / conc
+    val dureeH = vol / debit
+    val heures = dureeH.toInt()
+    val minutes = Math.round((dureeH - heures) * 60).toInt()
+    val duree = if (minutes == 60) "${heures + 1} h 00" else "$heures h ${minutes.toString().padStart(2, '0')}"
+    CalcOutcome.Ok(
+        listOf(
+            CalcLine("Vitesse du PSE", "${fmt(debit, 1)} mL/h", "Valeur exacte : ${fmt(debit, 2)} mL/h", Tone.NORMAL),
+            CalcLine("Concentration", "${fmt(conc, 0)} UI/mL"),
+            CalcLine("Dose horaire", "${fmt(uiH, 0)} UI/h"),
+            CalcLine("Durée de la seringue", duree, "Volume ${fmt(vol, 0)} mL à ${fmt(debit, 1)} mL/h"),
+        )
+    )
+}
