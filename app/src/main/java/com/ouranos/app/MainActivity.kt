@@ -16,6 +16,7 @@ import com.ouranos.app.ui.ModulesLayoutStore
 import com.ouranos.app.ui.OuranosApp
 import com.ouranos.app.ui.RecentModules
 import com.ouranos.app.ui.theme.OuranosTheme
+import com.ouranos.app.vault.VaultStore
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -25,6 +26,7 @@ class MainActivity : ComponentActivity() {
         NotesStore.init(this)
         RecentModules.init(this)
         AppPrefs.init(this)
+        VaultStore.init(this)
         ModulesLayoutStore.init(this, allModules.map { it.id })
         enableEdgeToEdge()
         setContent {

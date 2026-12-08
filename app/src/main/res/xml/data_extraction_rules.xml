@@ -11,6 +11,9 @@
     </cloud-backup>
     <device-transfer>
         <include domain="file" />
+        <!-- Les coffres sont liés à la puce sécurisée de ce téléphone : illisibles ailleurs.
+             Pour changer de téléphone, on exporte chaque coffre depuis le module Coffres. -->
+        <exclude domain="file" path="coffres/" />
         <include domain="sharedpref" />
     </device-transfer>
 </data-extraction-rules>

@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.ouranos.app.flashcards.FlashcardsModule
@@ -29,6 +30,7 @@ import com.ouranos.app.dice.DiceModule
 import com.ouranos.app.repcount.RepCountModule
 import com.ouranos.app.conversion.ConversionModule
 import com.ouranos.app.ira.IraModule
+import com.ouranos.app.vault.VaultModule
 
 /**
  * Un module = une tuile sur l'écran d'accueil.
@@ -67,6 +69,7 @@ val allModules: List<AppModule> = listOf(
     AppModule("conversion", "Conversion", "Glycémie et unités usuelles", Icons.Filled.SwapHoriz, screen = { onBack -> ConversionModule(onExit = onBack) }),
     calcModule("pam", "PAM", "Pression artérielle moyenne", Icons.Filled.MonitorHeart, PressionArterielleMoyenne),
     calcModule("pse-hnf", "PSE d'HNF", "Vitesse en mL/h de l'héparine", Icons.Filled.Vaccines, PseHeparine),
+    AppModule("coffres", "Coffres", "Mots de passe chiffrés", Icons.Filled.Shield, screen = { onBack -> VaultModule(onExit = onBack) }),
 )
 
 private fun calcModule(id: String, title: String, description: String, icon: ImageVector, spec: CalcSpec) =
