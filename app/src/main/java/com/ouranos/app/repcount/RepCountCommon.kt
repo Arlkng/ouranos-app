@@ -60,6 +60,9 @@ fun WeightChart(points: List<WeightPoint>, modifier: Modifier = Modifier) = Line
     modifier = modifier,
 )
 
+fun cm(v: Double): String =
+    if (v == Math.floor(v)) "%.0f cm".format(Locale.FRENCH, v) else "%.1f cm".format(Locale.FRENCH, v)
+
 fun pct(v: Double): String = "%.1f %%".format(Locale.FRENCH, v)
 
 /** Courbe simple : valeurs dans le temps. */
@@ -85,6 +88,7 @@ fun LineChart(
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.Top) {
             Column(Modifier.height(180.dp).padding(end = 8.dp), verticalArrangement = Arrangement.SpaceBetween) {
                 Text(format(max), style = MaterialTheme.typography.labelSmall)
+                if (max != min) Text(format((max + min) / 2), style = MaterialTheme.typography.labelSmall)
                 if (max != min) Text(format(min), style = MaterialTheme.typography.labelSmall)
             }
             Box(Modifier.weight(1f).height(180.dp)) {
@@ -92,13 +96,20 @@ fun LineChart(
                     val pad = 8.dp.toPx()
                     val w = size.width - 2 * pad
                     val h = size.height - 2 * pad
-                    for (i in 0..3) {
-                        val y = pad + h * i / 3
+                    for (i in 0..4) {
+                        val y = pad + h * i / 4
                         drawLine(grid, Offset(pad, y), Offset(size.width - pad, y), strokeWidth = 1f)
                     }
                     val range = (max - min).takeIf { it > 0 } ?: 1.0
+                    // Abscisse : le temps réel entre les mesures (pas seulement leur ordre).
+                    val t0 = points.first().date
+                    val span = (points.last().date - t0).toFloat()
                     val pts = points.mapIndexed { i, p ->
-                        val x = if (points.size == 1) pad + w / 2 else pad + w * i / (points.size - 1)
+                        val x = when {
+                            points.size == 1 -> pad + w / 2
+                            span <= 0f -> pad + w * i / (points.size - 1)
+                            else -> pad + w * ((p.date - t0) / span)
+                        }
                         val y = if (max == min) pad + h / 2 else pad + h * (1 - ((p.weight - min) / range)).toFloat()
                         Offset(x, y)
                     }
