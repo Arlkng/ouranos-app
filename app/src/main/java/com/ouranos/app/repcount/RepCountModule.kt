@@ -88,9 +88,13 @@ fun RepCountModule(onExit: () -> Unit) {
                 onOpenWeight = { nav.navigate("stats/weight") },
                 onOpenMeasures = { nav.navigate("stats/measures") },
                 onOpenRecords = { nav.navigate("stats/records") },
+                onOpenExercise = { nav.navigate("stats/exercise/${it ?: -1L}") },
             )
         }
         composable("stats/weight") { WeightScreen(onBack = { nav.popBackStack() }) }
+        composable("stats/exercise/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+            ExerciseStatsScreen(e.arguments!!.getLong("id").takeIf { it >= 0 }, onBack = { nav.popBackStack() })
+        }
         composable("stats/records") { RecordsScreen(onBack = { nav.popBackStack() }) }
         composable("stats/measures") {
             MeasuresScreen(
@@ -155,6 +159,7 @@ private fun RepCountHome(
     onOpenWeight: () -> Unit,
     onOpenMeasures: () -> Unit,
     onOpenRecords: () -> Unit,
+    onOpenExercise: (Long?) -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val current = Tab.entries[tab]
@@ -199,7 +204,7 @@ private fun RepCountHome(
             when (current) {
                 Tab.JOURNAL -> JournalTab(onOpenWorkout)
                 Tab.ROUTINES -> RoutinesTab(onOpenRoutine)
-                Tab.STATS -> StatsTab(onOpenWeight, onOpenMeasures, onOpenRecords)
+                Tab.STATS -> StatsTab(onOpenWeight, onOpenMeasures, onOpenRecords, onOpenExercise)
                 Tab.NUTRITION -> NutritionTab()
             }
         }

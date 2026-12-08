@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.FitnessCenter
 import androidx.compose.material.icons.filled.MonitorWeight
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material3.AlertDialog
@@ -78,9 +79,8 @@ private fun decimal(v: String) = v.trim().replace(',', '.').toDoubleOrNull()
 // ---------- Onglet Statistiques ----------
 
 @Composable
-internal fun StatsTab(onOpenWeight: () -> Unit, onOpenMeasures: () -> Unit, onOpenRecords: () -> Unit) {
+internal fun StatsTab(onOpenWeight: () -> Unit, onOpenMeasures: () -> Unit, onOpenRecords: () -> Unit, onOpenExercise: (Long?) -> Unit) {
     val data by RepCountStore.state.collectAsState()
-    var chartFor by remember { mutableStateOf<Long?>(null) }
     val now = LocalDate.now()
     val thisMonth = data.workouts.count { val d = it.date.zoned(); d.year == now.year && d.month == now.month }
     val allSets = data.workouts.flatMap { w -> w.entries.flatMap { it.sets } }
@@ -103,6 +103,14 @@ internal fun StatsTab(onOpenWeight: () -> Unit, onOpenMeasures: () -> Unit, onOp
     val activeMeasures = data.measures.filter { it.active }
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            StatLink(
+                Icons.Filled.FitnessCenter, "Statistiques par exercice",
+                if (tracked.isEmpty()) "Choisis un exercice ou ton footing pour voir ses chiffres"
+                else "Séances, poids max, dernier poids, total soulevé…",
+                { onOpenExercise(null) },
+            )
+        }
         item {
             StatLink(
                 Icons.Filled.MonitorWeight, "Poids corporel",
@@ -149,17 +157,16 @@ internal fun StatsTab(onOpenWeight: () -> Unit, onOpenMeasures: () -> Unit, onOp
         }
         if (tracked.isEmpty()) item { Text("Les exercices avec un poids enregistré apparaîtront ici.", style = MaterialTheme.typography.bodyMedium) }
         items(tracked, key = { it.first.id }) { (ex, _, summary) ->
-            Card(Modifier.fillMaxWidth().clickable { chartFor = ex.id }) {
+            Card(Modifier.fillMaxWidth().clickable { onOpenExercise(ex.id) }) {
                 ListItem(
                     colors = clearItem,
                     headlineContent = { Text(ex.name) },
                     supportingContent = { Text(summary) },
-                    trailingContent = { Icon(Icons.Filled.BarChart, contentDescription = "Voir le graphique") },
+                    trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Voir les statistiques") },
                 )
             }
         }
     }
-    chartFor?.let { WeightChartDialog(it) { chartFor = null } }
 }
 
 @Composable
@@ -645,4 +652,138 @@ private fun ConfirmDelete(text: String, onDismiss: () -> Unit, onConfirm: () -> 
         confirmButton = { TextButton(onClick = onConfirm) { Text("Supprimer") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
     )
+}
+
+// ---------- Statistiques d'un exercice ----------
+
+/** Une séance où l'exercice a été fait, avec ses séries remplies. */
+private data class Session(val workoutId: Long, val date: Long, val workoutName: String, val sets: List<SetRec>)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ExerciseStatsScreen(initialId: Long?, onBack: () -> Unit) {
+    val data by RepCountStore.state.collectAsState()
+    // Exercices déjà faits au moins une fois, du plus récent au plus ancien.
+    val done = remember(data) {
+        data.workouts.sortedByDescending { it.date }
+            .flatMap { w -> w.entries.filter { e -> e.sets.any { !it.isBlank } }.map { it.exerciseId } }
+            .distinct().mapNotNull { data.exercise(it) }
+    }
+    var selected by rememberSaveable { mutableStateOf(initialId ?: done.firstOrNull()?.id ?: -1L) }
+    var menu by remember { mutableStateOf(false) }
+    val ex = data.exercise(selected)
+    val sessions = remember(data, selected) {
+        data.workouts.mapNotNull { w ->
+            val sets = w.entries.filter { it.exerciseId == selected }.flatMap { it.sets }.filter { !it.isBlank }
+            if (sets.isEmpty()) null else Session(w.id, w.date, w.name.ifBlank { "Séance" }, sets)
+        }.sortedByDescending { it.date }
+    }
+    SubPage("Statistiques par exercice", onBack, onAdd = null) { padding ->
+        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item {
+                androidx.compose.material3.ExposedDropdownMenuBox(expanded = menu, onExpandedChange = { menu = it }) {
+                    OutlinedTextField(
+                        value = ex?.name ?: "", onValueChange = {}, readOnly = true,
+                        label = { Text("Exercice") },
+                        placeholder = { Text(if (done.isEmpty()) "Aucun exercice fait pour l'instant" else "Choisir un exercice") },
+                        trailingIcon = { androidx.compose.material3.ExposedDropdownMenuDefaults.TrailingIcon(expanded = menu) },
+                        modifier = Modifier.fillMaxWidth().menuAnchor(androidx.compose.material3.MenuAnchorType.PrimaryNotEditable),
+                    )
+                    ExposedDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        done.forEach { e ->
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(e.name + (data.category(e.categoryId)?.let { " · ${it.name}" } ?: "")) },
+                                onClick = { selected = e.id; menu = false },
+                            )
+                        }
+                    }
+                }
+            }
+            if (ex == null || sessions.isEmpty()) {
+                item { Text("Choisis un exercice déjà noté dans une séance pour voir ses statistiques.", style = MaterialTheme.typography.bodyMedium) }
+                return@LazyColumn
+            }
+            val count = "${sessions.size}"
+            val countLabel = "Entraînement${if (sessions.size > 1) "s" else ""}"
+            if (ex.cardio) {
+                val runs = RepCountStore.runHistory(ex.id)
+                val totalKm = runs.sumOf { it.km }
+                val totalSec = runs.sumOf { it.seconds }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatTile(countLabel, count, Modifier.weight(1f))
+                        StatTile("Distance totale", km(totalKm), Modifier.weight(1f))
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatTile("Plus longue", runs.maxByOrNull { it.km }?.let { km(it.km) } ?: "—", Modifier.weight(1f))
+                        StatTile("Dernière", runs.lastOrNull()?.let { km(it.km) } ?: "—", Modifier.weight(1f))
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatTile("Meilleure allure", runs.minByOrNull { it.pace }?.let { pace(it.pace) } ?: "—", Modifier.weight(1f))
+                        StatTile("Allure moyenne", if (totalKm > 0) pace(totalSec / totalKm) else "—", Modifier.weight(1f))
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatTile("Temps total", if (totalSec > 0) duration(totalSec) else "—", Modifier.weight(1f))
+                        StatTile("Dernière allure", runs.lastOrNull()?.let { pace(it.pace) } ?: "—", Modifier.weight(1f))
+                    }
+                }
+                item { Card(Modifier.fillMaxWidth()) { RunCharts(runs, Modifier.padding(16.dp).height(520.dp)) } }
+            } else {
+                val all = sessions.flatMap { it.sets }
+                val heaviest = all.mapNotNull { it.weightValue }.maxOrNull()
+                val last = sessions.first().sets.mapNotNull { it.weightValue }.maxOrNull()
+                val total = all.sumOf { (it.weightValue ?: 0.0) * (it.repsValue ?: 0) }
+                val reps = all.sumOf { it.repsValue ?: 0 }
+                val best1 = all.mapNotNull { s ->
+                    val w = s.weightValue; val r = s.repsValue
+                    if (w != null && r != null && r > 0 && w > 0) (if (r == 1) w else w * (1 + r / 30.0)) else null
+                }.maxOrNull()
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatTile(countLabel, count, Modifier.weight(1f))
+                        StatTile("Poids le plus lourd", heaviest?.let { kg(it) } ?: "—", Modifier.weight(1f))
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatTile("Dernier poids", last?.let { kg(it) } ?: "—", Modifier.weight(1f))
+                        StatTile("Poids total soulevé", if (total >= 1000) "%.1f t".format(Locale.FRENCH, total / 1000) else kg(total), Modifier.weight(1f))
+                    }
+                }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        StatTile("Séries · Répétitions", "${all.size} · $reps", Modifier.weight(1f))
+                        StatTile("1RM estimé", best1?.let { kg(round1(it)) } ?: "—", Modifier.weight(1f))
+                    }
+                }
+                item { Card(Modifier.fillMaxWidth()) { WeightChart(RepCountStore.history(ex.id), Modifier.padding(16.dp)) } }
+            }
+            item {
+                Text("Historique", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+            }
+            items(sessions, key = { it.workoutId }) { s ->
+                ListItem(
+                    colors = clearItem,
+                    headlineContent = { Text("${shortDate.format(s.date.zoned())} · ${s.workoutName}") },
+                    supportingContent = {
+                        Text(
+                            s.sets.joinToString("  ") { set ->
+                                if (ex.cardio) listOfNotNull(
+                                    set.distanceValue?.let { km(it) }, set.durationSeconds?.let { duration(it) }, set.paceSeconds?.let { pace(it) },
+                                ).joinToString(" · ")
+                                else listOfNotNull(set.repsValue?.toString(), set.weightValue?.let { kg(it) }).joinToString(" × ")
+                            },
+                        )
+                    },
+                )
+                HorizontalDivider()
+            }
+        }
+    }
 }
