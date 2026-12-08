@@ -36,7 +36,7 @@ jobs:
             echo "::error::Le secret OURANOS_KEYSTORE_BASE64 n'est pas un texte base64 valide : recolle tout le contenu du fichier cle-signature-base64.txt."
             exit 1
           fi
-          if ! keytool -list -keystore signing/ouranos.jks -storepass "$OURANOS_KEYSTORE_PASSWORD" -alias ouranos > /dev/null; then
+          if ! keytool -list -keystore signing/ouranos.jks -storepass "$OURANOS_KEYSTORE_PASSWORD" -alias ouranos; then
             echo "::error::La clé est illisible : vérifie que OURANOS_KEYSTORE_BASE64 est complet et que OURANOS_KEYSTORE_PASSWORD est le bon mot de passe."
             exit 1
           fi
