@@ -32,12 +32,52 @@ data class Workout(
 /** Mesure de poids corporel saisie dans les statistiques. */
 data class BodyEntry(val id: Long, val date: Long, val weight: Double?, val fat: Double?)
 
+/** Mensuration suivie (tour de taille, bras…). Désactivée = masquée, mesures gardées. */
+data class MeasureType(val id: Long, val name: String, val active: Boolean = true)
+
+/** Une mesure de mensuration, en cm. */
+data class MeasureEntry(val id: Long, val typeId: Long, val date: Long, val value: Double)
+
+/** Ligne de l'historique du poids : mesure saisie (bodyId) ou poids noté dans une séance (workoutId). */
+data class WeightRow(val date: Long, val weight: Double?, val fat: Double?, val bodyId: Long?, val workoutId: Long?, val workoutName: String?)
+
+/** Records personnels d'un exercice. repRecords : pour chaque nombre de répétitions, la meilleure charge et sa date. */
+data class ExerciseRecord(
+    val exercise: Exercise,
+    val maxWeight: Double?,
+    val maxWeightReps: Int?,
+    val maxWeightDate: Long?,
+    val best1Rm: Double?,
+    val maxReps: Int?,
+    val bestSetVolume: Double?,
+    val repRecords: Map<Int, Pair<Double, Long>>,
+)
+
+/** Mensurations proposées dans la page de choix. */
+val PRESET_MEASURES = listOf(
+    "Tour de cou", "Épaules", "Poitrine", "Tour de taille", "Hanches",
+    "Bras gauche", "Bras droit", "Avant-bras gauche", "Avant-bras droit",
+    "Cuisse gauche", "Cuisse droite", "Mollet gauche", "Mollet droit",
+)
+
+/** Profil pour le calcul du métabolisme (textes saisis tels quels). sex : "H" ou "F". weight vide = dernier poids connu. */
+data class NutritionProfile(
+    val sex: String = "",
+    val age: String = "",
+    val height: String = "",
+    val weight: String = "",
+    val activity: Int = 1,
+)
+
 data class RcData(
     val categories: List<Category> = emptyList(),
     val exercises: List<Exercise> = emptyList(),
     val routines: List<Routine> = emptyList(),
     val workouts: List<Workout> = emptyList(),
     val body: List<BodyEntry> = emptyList(),
+    val measures: List<MeasureType> = emptyList(),
+    val measureEntries: List<MeasureEntry> = emptyList(),
+    val profile: NutritionProfile = NutritionProfile(),
 ) {
     fun exercise(id: Long) = exercises.find { it.id == id }
     fun category(id: Long) = categories.find { it.id == id }
@@ -79,7 +119,8 @@ object RepCountStore {
     private fun nextId(d: RcData) = listOf(
         d.categories.maxOfOrNull { it.id } ?: 0L, d.exercises.maxOfOrNull { it.id } ?: 0L,
         d.routines.maxOfOrNull { it.id } ?: 0L, d.workouts.maxOfOrNull { it.id } ?: 0L,
-        d.body.maxOfOrNull { it.id } ?: 0L,
+        d.body.maxOfOrNull { it.id } ?: 0L, d.measures.maxOfOrNull { it.id } ?: 0L,
+        d.measureEntries.maxOfOrNull { it.id } ?: 0L,
     ).max() + 1
 
     // ---------- Groupes et exercices ----------
@@ -136,8 +177,75 @@ object RepCountStore {
         return (fromBody + fromWorkouts).sortedBy { it.date }
     }
 
+    /** Toutes les pesées, de la plus récente à la plus ancienne. */
+    fun weightRows(): List<WeightRow> {
+        val d = _state.value
+        val fromBody = d.body.map { WeightRow(it.date, it.weight, it.fat, it.id, null, null) }
+        val fromWorkouts = d.workouts.mapNotNull { w ->
+            w.bodyWeight.trim().replace(',', '.').toDoubleOrNull()?.let { WeightRow(w.date, it, null, null, w.id, w.name.ifBlank { "Séance" }) }
+        }
+        return (fromBody + fromWorkouts).sortedByDescending { it.date }
+    }
+
     fun fatHistory(): List<WeightPoint> =
         _state.value.body.mapNotNull { b -> b.fat?.let { WeightPoint(b.date, it) } }.sortedBy { it.date }
+
+    // ---------- Mensurations ----------
+
+    /** Active ou masque une mensuration par son nom (la crée au besoin). */
+    fun setMeasureTracked(name: String, tracked: Boolean) = update { d ->
+        val n = name.trim()
+        val existing = d.measures.find { it.name.equals(n, ignoreCase = true) }
+        when {
+            existing != null -> d.copy(measures = d.measures.map { if (it.id == existing.id) it.copy(active = tracked) else it })
+            tracked && n.isNotEmpty() -> d.copy(measures = d.measures + MeasureType(nextId(d), n))
+            else -> d
+        }
+    }
+
+    fun addMeasureEntry(typeId: Long, date: Long, value: Double) =
+        update { d -> d.copy(measureEntries = d.measureEntries + MeasureEntry(nextId(d), typeId, date, value)) }
+
+    fun deleteMeasureEntry(id: Long) = update { d -> d.copy(measureEntries = d.measureEntries.filterNot { it.id == id }) }
+
+    fun measureHistory(typeId: Long): List<WeightPoint> = _state.value.measureEntries
+        .filter { it.typeId == typeId }.map { WeightPoint(it.date, it.value) }.sortedBy { it.date }
+
+    // ---------- Nutrition ----------
+
+    fun updateProfile(change: (NutritionProfile) -> NutritionProfile) = update { d -> d.copy(profile = change(d.profile)) }
+
+    // ---------- Records personnels ----------
+
+    fun records(): List<ExerciseRecord> {
+        val d = _state.value
+        return d.exercises.mapNotNull { ex ->
+            val sets = d.workouts.flatMap { w ->
+                w.entries.filter { it.exerciseId == ex.id }.flatMap { e -> e.sets.map { it to w.date } }
+            }
+            var maxW: Triple<Double, Int?, Long>? = null
+            var best1: Double? = null
+            var maxReps: Int? = null
+            var bestVol: Double? = null
+            val reps = mutableMapOf<Int, Pair<Double, Long>>()
+            for ((s, date) in sets) {
+                val w = s.weightValue
+                val r = s.repsValue?.takeIf { it > 0 }
+                if (w != null && (maxW == null || w > maxW.first || (w == maxW.first && (r ?: 0) > (maxW.second ?: 0)))) maxW = Triple(w, r, date)
+                if (r != null && (maxReps == null || r > maxReps)) maxReps = r
+                if (w != null && r != null && w > 0) {
+                    val oneRm = if (r == 1) w else w * (1 + r / 30.0)
+                    if (best1 == null || oneRm > best1) best1 = oneRm
+                    val vol = w * r
+                    if (bestVol == null || vol > bestVol) bestVol = vol
+                    val cur = reps[r]
+                    if (cur == null || w > cur.first) reps[r] = w to date
+                }
+            }
+            if (maxW == null && maxReps == null) null
+            else ExerciseRecord(ex, maxW?.first, maxW?.second, maxW?.third, best1, maxReps, bestVol, reps.toSortedMap())
+        }
+    }
 
     /** Séries de la dernière séance (hors séance en cours) où l'exercice a été fait. */
     fun lastSets(exerciseId: Long, excludeWorkout: Long): List<SetRec>? = _state.value.workouts
@@ -252,6 +360,14 @@ object RepCountStore {
                 put(JSONObject().put("id", b.id).put("date", b.date).put("w", b.weight ?: JSONObject.NULL).put("f", b.fat ?: JSONObject.NULL))
             }
         })
+        .put("profile", JSONObject().put("sex", d.profile.sex).put("age", d.profile.age).put("height", d.profile.height)
+            .put("weight", d.profile.weight).put("activity", d.profile.activity))
+        .put("measures", JSONArray().apply {
+            d.measures.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("active", it.active)) }
+        })
+        .put("measureEntries", JSONArray().apply {
+            d.measureEntries.forEach { put(JSONObject().put("id", it.id).put("type", it.typeId).put("date", it.date).put("v", it.value)) }
+        })
 
     private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
     private fun JSONArray?.longs(): List<Long> = if (this == null) emptyList() else (0 until length()).map { getLong(it) }
@@ -275,6 +391,13 @@ object RepCountStore {
                 if (b.isNull("w")) null else b.optDouble("w"),
                 if (b.isNull("f")) null else b.optDouble("f"),
             )
+        },
+        profile = o.optJSONObject("profile")?.let {
+            NutritionProfile(it.optString("sex"), it.optString("age"), it.optString("height"), it.optString("weight"), it.optInt("activity", 1))
+        } ?: NutritionProfile(),
+        measures = o.optJSONArray("measures").objects().map { MeasureType(it.getLong("id"), it.getString("name"), it.optBoolean("active", true)) },
+        measureEntries = o.optJSONArray("measureEntries").objects().map {
+            MeasureEntry(it.getLong("id"), it.getLong("type"), it.getLong("date"), it.getDouble("v"))
         },
     )
 }

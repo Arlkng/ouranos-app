@@ -21,7 +21,7 @@ object Backup {
     val parts = listOf(
         BackupPart("flashcards", "Flashcards (paquets, cartes, réglages des notifications)", listOf("flashcards.json"), listOf("flash_notif")),
         BackupPart("notes", "Notes", listOf("notes.json"), emptyList()),
-        BackupPart("repcount", "RepCount (séances, routines, poids)", listOf("repcount.json"), emptyList()),
+        BackupPart("repcount", "RepCount (séances, routines, poids, mensurations, nutrition)", listOf("repcount.json"), emptyList()),
         BackupPart("beeper", "Beeper (séries)", emptyList(), listOf("beeper")),
         BackupPart("app", "Organisation des modules et préférences", listOf("modules_layout.json"), listOf("app_prefs", "recent_modules")),
     )
