@@ -59,5 +59,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui-tooling-preview")
+    // Argon2id (dérivation des mots de passe des coffres) et Scrypt (import des coffres Python).
+    implementation("org.bouncycastle:bcprov-jdk18on:1.79")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
