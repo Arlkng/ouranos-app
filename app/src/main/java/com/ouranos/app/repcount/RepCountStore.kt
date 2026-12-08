@@ -8,13 +8,47 @@ import org.json.JSONObject
 import java.io.File
 
 data class Category(val id: Long, val name: String)
-data class Exercise(val id: Long, val name: String, val categoryId: Long)
+/** cardio = exercice de course (footing…) : on note la distance et le temps au lieu des répétitions et du poids. */
+data class Exercise(val id: Long, val name: String, val categoryId: Long, val cardio: Boolean = false)
 data class Routine(val id: Long, val name: String, val exerciseIds: List<Long>)
 
 /** Une série : texte brut pour garder la saisie telle quelle (ex. « 62,5 »). */
-data class SetRec(val reps: String = "", val weight: String = "", val comment: String = "") {
+data class SetRec(
+    val reps: String = "",
+    val weight: String = "",
+    val comment: String = "",
+    /** Course : distance en km et temps (« 28:30 » ou « 1:02:15 »). */
+    val distance: String = "",
+    val duration: String = "",
+) {
     val weightValue: Double? get() = weight.trim().replace(',', '.').toDoubleOrNull()
     val repsValue: Int? get() = reps.trim().toIntOrNull()
+    val distanceValue: Double? get() = distance.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
+    val durationSeconds: Int? get() = parseDuration(duration)
+    /** Allure en secondes par km. */
+    val paceSeconds: Double? get() {
+        val d = distanceValue ?: return null
+        val t = durationSeconds ?: return null
+        return t / d
+    }
+    val isBlank: Boolean get() = reps.isBlank() && weight.isBlank() && distance.isBlank() && duration.isBlank()
+}
+
+/** « 45 » = 45 min ; « 28:30 » = 28 min 30 ; « 1:02:15 » = 1 h 02 min 15. */
+fun parseDuration(text: String): Int? {
+    val parts = text.trim().split(':', 'h', '\'', '.').filter { it.isNotEmpty() }.map { it.toIntOrNull() ?: return null }
+    val s = when (parts.size) {
+        1 -> parts[0] * 60
+        2 -> parts[0] * 60 + parts[1]
+        3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+        else -> return null
+    }
+    return s.takeIf { it > 0 }
+}
+
+/** Une course d'une séance : totaux de toutes les séries de l'exercice. */
+data class RunPoint(val date: Long, val km: Double, val seconds: Int) {
+    val pace: Double get() = seconds / km
 }
 
 data class Entry(val exerciseId: Long, val sets: List<SetRec>)
@@ -51,7 +85,13 @@ data class ExerciseRecord(
     val maxReps: Int?,
     val bestSetVolume: Double?,
     val repRecords: Map<Int, Pair<Double, Long>>,
-)
+    /** Course : plus longue distance, meilleure allure (s/km), plus longue durée, total, toutes les courses. */
+    val runs: List<RunPoint> = emptyList(),
+) {
+    val longestRun: RunPoint? get() = runs.maxByOrNull { it.km }
+    val fastestRun: RunPoint? get() = runs.minByOrNull { it.pace }
+    val longestTime: RunPoint? get() = runs.maxByOrNull { it.seconds }
+}
 
 /** Mensurations proposées dans la page de choix. */
 val PRESET_MEASURES = listOf(
@@ -96,8 +136,15 @@ object RepCountStore {
         if (file != null) return
         val f = File(context.applicationContext.filesDir, "repcount.json")
         file = f
-        _state.value = runCatching { if (f.exists()) parse(JSONObject(f.readText())) else seed() }.getOrElse { seed() }
-        if (!f.exists()) save(_state.value)
+        var migrated = false
+        _state.value = runCatching {
+            if (f.exists()) {
+                val o = JSONObject(f.readText())
+                val raw = parseRaw(o)
+                migrate(raw, o.optInt("version", 1)).also { migrated = it != raw }
+            } else seed()
+        }.getOrElse { seed() }
+        if (!f.exists() || migrated) save(_state.value)
     }
 
     private fun save(d: RcData) {
@@ -131,15 +178,15 @@ object RepCountStore {
         return id
     }
 
-    fun addExercise(name: String, categoryId: Long): Long {
+    fun addExercise(name: String, categoryId: Long, cardio: Boolean = false): Long {
         var id = 0L
-        update { d -> id = nextId(d); d.copy(exercises = d.exercises + Exercise(id, name.trim(), categoryId)) }
+        update { d -> id = nextId(d); d.copy(exercises = d.exercises + Exercise(id, name.trim(), categoryId, cardio)) }
         return id
     }
 
     /** Renomme un exercice (et peut le changer de groupe). Séances, routines et statistiques le retrouvent par son identifiant. */
-    fun editExercise(id: Long, name: String, categoryId: Long) = update { d ->
-        d.copy(exercises = d.exercises.map { if (it.id == id) it.copy(name = name.trim(), categoryId = categoryId) else it })
+    fun editExercise(id: Long, name: String, categoryId: Long, cardio: Boolean) = update { d ->
+        d.copy(exercises = d.exercises.map { if (it.id == id) it.copy(name = name.trim(), categoryId = categoryId, cardio = cardio) else it })
     }
 
     fun renameCategory(id: Long, name: String) = update { d ->
@@ -220,6 +267,10 @@ object RepCountStore {
     fun records(): List<ExerciseRecord> {
         val d = _state.value
         return d.exercises.mapNotNull { ex ->
+            if (ex.cardio) {
+                val runs = runHistory(ex.id)
+                return@mapNotNull if (runs.isEmpty()) null else ExerciseRecord(ex, null, null, null, null, null, null, emptyMap(), runs)
+            }
             val sets = d.workouts.flatMap { w ->
                 w.entries.filter { it.exerciseId == ex.id }.flatMap { e -> e.sets.map { it to w.date } }
             }
@@ -253,7 +304,7 @@ object RepCountStore {
         .sortedByDescending { it.date }
         .firstNotNullOfOrNull { w ->
             w.entries.find { it.exerciseId == exerciseId }?.sets
-                ?.filter { it.reps.isNotBlank() || it.weight.isNotBlank() }
+                ?.filter { !it.isBlank }
                 ?.takeIf { it.isNotEmpty() }
         }
 
@@ -305,6 +356,16 @@ object RepCountStore {
         }
         .sortedBy { it.date }
 
+    /** Courses d'un exercice cardio : une par séance (distances et temps additionnés), de la plus ancienne à la plus récente. */
+    fun runHistory(exerciseId: Long): List<RunPoint> = _state.value.workouts
+        .mapNotNull { w ->
+            val sets = w.entries.filter { it.exerciseId == exerciseId }.flatMap { it.sets }
+            val km = sets.mapNotNull { it.distanceValue }.sum()
+            val sec = sets.mapNotNull { it.durationSeconds }.sum()
+            if (km > 0 && sec > 0) RunPoint(w.date, km, sec) else null
+        }
+        .sortedBy { it.date }
+
     // ---------- Données de départ ----------
 
     private fun seed(): RcData {
@@ -316,7 +377,7 @@ object RepCountStore {
             "Biceps" to listOf("Curl barre", "Curl haltères", "Curl marteau"),
             "Triceps" to listOf("Dips", "Extension poulie", "Barre au front"),
             "Abdos" to listOf("Crunch", "Gainage", "Relevé de jambes"),
-            "Cardio" to listOf("Rameur", "Vélo", "Tapis de course"),
+            "Cardio" to listOf("Footing", "Rameur", "Vélo", "Tapis de course"),
         )
         var id = 1L
         val cats = mutableListOf<Category>()
@@ -324,18 +385,29 @@ object RepCountStore {
         groups.forEach { (g, list) ->
             val cid = id++
             cats += Category(cid, g)
-            list.forEach { exs += Exercise(id++, it, cid) }
+            list.forEach { exs += Exercise(id++, it, cid, cardio = it == "Footing") }
         }
         return RcData(categories = cats, exercises = exs)
+    }
+
+    /** Version 2 : ajoute l'exercice « Footing » (temps et distance) aux données existantes. */
+    private fun migrate(d: RcData, version: Int): RcData {
+        if (version >= 2 || d.exercises.any { it.cardio }) return d
+        var next = d
+        val cat = next.categories.find { it.name.equals("Cardio", ignoreCase = true) }
+            ?: Category(nextId(next), "Cardio").also { next = next.copy(categories = next.categories + it) }
+        val existing = next.exercises.find { it.name.equals("Footing", ignoreCase = true) }
+        return if (existing != null) next.copy(exercises = next.exercises.map { if (it.id == existing.id) it.copy(cardio = true) else it })
+        else next.copy(exercises = next.exercises + Exercise(nextId(next), "Footing", cat.id, cardio = true))
     }
 
     // ---------- JSON ----------
 
     private fun toJson(d: RcData) = JSONObject()
-        .put("version", 1)
+        .put("version", 2)
         .put("categories", JSONArray().apply { d.categories.forEach { put(JSONObject().put("id", it.id).put("name", it.name)) } })
         .put("exercises", JSONArray().apply {
-            d.exercises.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("cat", it.categoryId)) }
+            d.exercises.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("cat", it.categoryId).put("cardio", it.cardio)) }
         })
         .put("routines", JSONArray().apply {
             d.routines.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("ex", JSONArray(it.exerciseIds))) }
@@ -348,7 +420,7 @@ object RepCountStore {
                         .put("entries", JSONArray().apply {
                             w.entries.forEach { e ->
                                 put(JSONObject().put("ex", e.exerciseId).put("sets", JSONArray().apply {
-                                    e.sets.forEach { s -> put(JSONObject().put("r", s.reps).put("w", s.weight).put("c", s.comment)) }
+                                    e.sets.forEach { s -> put(JSONObject().put("r", s.reps).put("w", s.weight).put("c", s.comment).put("d", s.distance).put("t", s.duration)) }
                                 }))
                             }
                         })
@@ -372,15 +444,15 @@ object RepCountStore {
     private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
     private fun JSONArray?.longs(): List<Long> = if (this == null) emptyList() else (0 until length()).map { getLong(it) }
 
-    private fun parse(o: JSONObject) = RcData(
+    private fun parseRaw(o: JSONObject) = RcData(
         categories = o.optJSONArray("categories").objects().map { Category(it.getLong("id"), it.getString("name")) },
-        exercises = o.optJSONArray("exercises").objects().map { Exercise(it.getLong("id"), it.getString("name"), it.getLong("cat")) },
+        exercises = o.optJSONArray("exercises").objects().map { Exercise(it.getLong("id"), it.getString("name"), it.getLong("cat"), it.optBoolean("cardio")) },
         routines = o.optJSONArray("routines").objects().map { Routine(it.getLong("id"), it.getString("name"), it.optJSONArray("ex").longs()) },
         workouts = o.optJSONArray("workouts").objects().map { w ->
             Workout(
                 w.getLong("id"), w.optString("name"), w.getLong("date"), w.optBoolean("finished"),
                 w.optJSONArray("entries").objects().map { e ->
-                    Entry(e.getLong("ex"), e.optJSONArray("sets").objects().map { s -> SetRec(s.optString("r"), s.optString("w"), s.optString("c")) })
+                    Entry(e.getLong("ex"), e.optJSONArray("sets").objects().map { s -> SetRec(s.optString("r"), s.optString("w"), s.optString("c"), s.optString("d"), s.optString("t")) })
                 },
                 w.optString("bw"),
             )

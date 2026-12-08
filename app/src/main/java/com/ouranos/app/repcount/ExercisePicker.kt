@@ -3,6 +3,7 @@ package com.ouranos.app.repcount
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.ui.Alignment
@@ -216,6 +217,7 @@ fun ExercisePickerScreen(
     editingEx?.let { ex ->
         var name by rememberSaveable(ex.id) { mutableStateOf(ex.name) }
         var catId by rememberSaveable(ex.id) { mutableStateOf(ex.categoryId) }
+        var cardio by rememberSaveable(ex.id) { mutableStateOf(ex.cardio) }
         var expanded by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { editingEx = null },
@@ -240,6 +242,11 @@ fun ExercisePickerScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.FilterChip(selected = !cardio, onClick = { cardio = false }, label = { Text("Musculation") })
+                        androidx.compose.material3.FilterChip(selected = cardio, onClick = { cardio = true }, label = { Text("Course (temps, distance)") })
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         "Le nouveau nom s'applique partout : séances passées, routines et statistiques sont conservées.",
                         style = MaterialTheme.typography.bodySmall,
@@ -248,7 +255,7 @@ fun ExercisePickerScreen(
             },
             confirmButton = {
                 TextButton(enabled = name.isNotBlank() && data.category(catId) != null, onClick = {
-                    RepCountStore.editExercise(ex.id, name, catId)
+                    RepCountStore.editExercise(ex.id, name, catId, cardio)
                     if (catId !in openGroups) openGroups = openGroups + catId
                     editingEx = null
                 }) { Text("Enregistrer") }
@@ -271,6 +278,7 @@ fun ExercisePickerScreen(
     if (newExercise) {
         var name by rememberSaveable { mutableStateOf("") }
         var catId by rememberSaveable { mutableStateOf(data.categories.firstOrNull()?.id ?: -1L) }
+        var cardio by rememberSaveable { mutableStateOf(false) }
         var expanded by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { newExercise = false },
@@ -294,12 +302,17 @@ fun ExercisePickerScreen(
                             }
                         }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.material3.FilterChip(selected = !cardio, onClick = { cardio = false }, label = { Text("Musculation") })
+                        androidx.compose.material3.FilterChip(selected = cardio, onClick = { cardio = true }, label = { Text("Course (temps, distance)") })
+                    }
                     if (data.categories.isEmpty()) Text("Crée d'abord un groupe avec le +.", style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = {
                 TextButton(enabled = name.isNotBlank() && data.category(catId) != null, onClick = {
-                    val id = RepCountStore.addExercise(name, catId)
+                    val id = RepCountStore.addExercise(name, catId, cardio)
                     if (!manage) chosen = chosen + id
                     if (catId !in openGroups) openGroups = openGroups + catId
                     newExercise = false

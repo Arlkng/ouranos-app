@@ -88,9 +88,13 @@ fun RepCountModule(onExit: () -> Unit) {
                 onOpenWeight = { nav.navigate("stats/weight") },
                 onOpenMeasures = { nav.navigate("stats/measures") },
                 onOpenRecords = { nav.navigate("stats/records") },
+                onOpenExercise = { nav.navigate("stats/exercise/${it ?: -1L}") },
             )
         }
         composable("stats/weight") { WeightScreen(onBack = { nav.popBackStack() }) }
+        composable("stats/exercise/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
+            ExerciseStatsScreen(e.arguments!!.getLong("id").takeIf { it >= 0 }, onBack = { nav.popBackStack() })
+        }
         composable("stats/records") { RecordsScreen(onBack = { nav.popBackStack() }) }
         composable("stats/measures") {
             MeasuresScreen(
@@ -155,6 +159,7 @@ private fun RepCountHome(
     onOpenWeight: () -> Unit,
     onOpenMeasures: () -> Unit,
     onOpenRecords: () -> Unit,
+    onOpenExercise: (Long?) -> Unit,
 ) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val current = Tab.entries[tab]
@@ -199,7 +204,7 @@ private fun RepCountHome(
             when (current) {
                 Tab.JOURNAL -> JournalTab(onOpenWorkout)
                 Tab.ROUTINES -> RoutinesTab(onOpenRoutine)
-                Tab.STATS -> StatsTab(onOpenWeight, onOpenMeasures, onOpenRecords)
+                Tab.STATS -> StatsTab(onOpenWeight, onOpenMeasures, onOpenRecords, onOpenExercise)
                 Tab.NUTRITION -> NutritionTab()
             }
         }
@@ -245,8 +250,15 @@ private fun JournalTab(onOpen: (Long) -> Unit) {
                             val name = data.exercise(e.exerciseId)?.name ?: "Exercice supprimé"
                             val n = e.sets.size
                             val best = e.sets.mapNotNull { it.weightValue }.maxOrNull()
+                            val dist = e.sets.mapNotNull { it.distanceValue }.sum()
+                            val secs = e.sets.mapNotNull { it.durationSeconds }.sum()
                             Text(
-                                "• $name — $n série${if (n > 1) "s" else ""}" + (best?.let { " · ${kg(it)}" } ?: ""),
+                                if (data.exercise(e.exerciseId)?.cardio == true)
+                                    "• $name" + listOfNotNull(
+                                        km(dist).takeIf { dist > 0 }, duration(secs).takeIf { secs > 0 },
+                                        pace(secs / dist).takeIf { dist > 0 && secs > 0 },
+                                    ).joinToString(" · ", prefix = " — ").takeIf { dist > 0 || secs > 0 }.orEmpty()
+                                else "• $name — $n série${if (n > 1) "s" else ""}" + (best?.let { " · ${kg(it)}" } ?: ""),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }

@@ -275,6 +275,7 @@ fun WorkoutScreen(workoutId: Long, onBack: () -> Unit, onAddExercises: () -> Uni
                     entry = entry,
                     exerciseName = data.exercise(entry.exerciseId)?.name ?: "Exercice supprimé",
                     category = data.exercise(entry.exerciseId)?.let { data.category(it.categoryId)?.name },
+                    cardio = data.exercise(entry.exerciseId)?.cardio == true,
                     onSets = { change -> editSets(entry.exerciseId, change) },
                     onChart = { chartFor = entry.exerciseId },
                     onAutofill = {
@@ -286,8 +287,8 @@ fun WorkoutScreen(workoutId: Long, onBack: () -> Unit, onAddExercises: () -> Uni
                                 val c = cur.getOrNull(i)
                                 val l = last.getOrNull(i)
                                 when {
-                                    c != null && (c.reps.isNotBlank() || c.weight.isNotBlank()) -> c
-                                    l != null -> SetRec(l.reps, l.weight, c?.comment.orEmpty())
+                                    c != null && !c.isBlank -> c
+                                    l != null -> l.copy(comment = c?.comment.orEmpty())
                                     else -> c ?: SetRec()
                                 }
                             }
@@ -379,6 +380,7 @@ private fun EntryCard(
     entry: Entry,
     exerciseName: String,
     category: String?,
+    cardio: Boolean,
     onSets: ((List<SetRec>) -> List<SetRec>) -> Unit,
     onChart: () -> Unit,
     onAutofill: () -> Unit,
@@ -406,6 +408,22 @@ private fun EntryCard(
             entry.sets.forEachIndexed { i, set ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 12.dp, top = 4.dp)) {
                     Text("${i + 1}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.width(22.dp))
+                    if (cardio) {
+                        OutlinedTextField(
+                            value = set.distance,
+                            onValueChange = { v -> onSets { sets -> sets.mapIndexed { j, s -> if (j == i) s.copy(distance = v.filter { it.isDigit() || it == ',' || it == '.' }.take(6)) else s } } },
+                            label = { Text("Distance") }, suffix = { Text("km") }, singleLine = true, keyboardOptions = decimal,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedTextField(
+                            value = set.duration,
+                            onValueChange = { v -> onSets { sets -> sets.mapIndexed { j, s -> if (j == i) s.copy(duration = v.filter { it.isDigit() || it == ':' }.take(8)) else s } } },
+                            label = { Text("Temps") }, placeholder = { Text("mm:ss") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
                     OutlinedTextField(
                         value = set.reps,
                         onValueChange = { v -> onSets { sets -> sets.mapIndexed { j, s -> if (j == i) s.copy(reps = v.filter { it.isDigit() }.take(4)) else s } } },
@@ -418,6 +436,7 @@ private fun EntryCard(
                         label = { Text("Poids") }, suffix = { Text("kg") }, singleLine = true, keyboardOptions = decimal,
                         modifier = Modifier.weight(1.2f),
                     )
+                    }
                     IconButton(onClick = { commentsOpen = if (i in commentsOpen) commentsOpen - i else commentsOpen + i }) {
                         Icon(
                             Icons.Filled.ChatBubbleOutline, contentDescription = "Commentaire",
@@ -429,6 +448,19 @@ private fun EntryCard(
                         Icon(Icons.Filled.Delete, contentDescription = "Supprimer la série", modifier = Modifier.size(20.dp))
                     }
                 }
+                if (cardio) {
+                    val p = set.paceSeconds
+                    Text(
+                        when {
+                            p != null -> "Allure : ${pace(p)} · ${"%.1f".format(java.util.Locale.FRENCH, set.distanceValue!! / (set.durationSeconds!! / 3600.0))} km/h"
+                            set.duration.isNotBlank() && set.durationSeconds == null -> "Temps : écris par ex. 28:30 ou 1:02:15"
+                            else -> "L'allure se calcule avec la distance et le temps (ex. 28:30)"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (p != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 34.dp, top = 2.dp),
+                    )
+                }
                 if (i in commentsOpen || set.comment.isNotBlank()) {
                     OutlinedTextField(
                         value = set.comment,
@@ -439,13 +471,13 @@ private fun EntryCard(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onChart) { Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = "Graphique des poids") }
-                IconButton(onClick = onAutofill) { Icon(Icons.Filled.History, contentDescription = "Reprendre poids et répétitions de la dernière fois") }
+                IconButton(onClick = onChart) { Icon(Icons.AutoMirrored.Filled.ShowChart, contentDescription = "Graphique") }
+                IconButton(onClick = onAutofill) { Icon(Icons.Filled.History, contentDescription = "Reprendre les valeurs de la dernière fois") }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = {
                     // La nouvelle série reprend les valeurs de la précédente pour aller plus vite.
                     onSets { sets -> sets + (sets.lastOrNull()?.copy(comment = "") ?: SetRec()) }
-                }) { Text("Ajouter une série") }
+                }) { Text(if (cardio) "Ajouter une course" else "Ajouter une série") }
             }
         }
     }
