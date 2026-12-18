@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -64,8 +65,8 @@ private val WarnColor = Color(0xFFFF9E8A)
 
 /** Saisies de la page principale : gardées tant que l'appli est ouverte, effacées par Reset. */
 private object SedationInputs {
-    var useIdeal by mutableStateOf(false)
     var weight by mutableStateOf("")
+    var showIdeal by mutableStateOf(false)
     var height by mutableStateOf("")
     var male by mutableStateOf(true)
 
@@ -73,14 +74,25 @@ private object SedationInputs {
     val selected = mutableStateMapOf<Long, Long>()
 
     fun clear() {
-        useIdeal = false; weight = ""; height = ""; male = true; selected.clear()
+        weight = ""; showIdeal = false; height = ""; male = true; selected.clear()
     }
 
-    /** Poids retenu pour le calcul, ou null s'il manque ou n'est pas plausible. */
-    fun weightKg(): Double? {
-        val w = if (useIdeal) parseNumber(height)?.takeIf { it in 100.0..250.0 }?.let { idealWeight(it, male) }
-        else parseNumber(weight)
-        return w?.takeIf { it > 0 && it <= 400 }
+    fun realKg(): Double? = parseNumber(weight)?.takeIf { it > 0 && it <= 400 }
+
+    fun idealKg(): Double? = if (!showIdeal) null
+    else parseNumber(height)?.takeIf { it in 100.0..250.0 }?.let { idealWeight(it, male) }?.takeIf { it > 0 }
+}
+
+/** Poids utilisé pour une drogue ; [fallback] quand celui de sa fiche manque et que l'autre le remplace. */
+private data class UsedWeight(val kg: Double, val label: String, val fallback: Boolean)
+
+private fun weightFor(drug: Drug): UsedWeight? {
+    val real = SedationInputs.realKg()
+    val ideal = SedationInputs.idealKg()
+    return if (drug.useIdeal) {
+        ideal?.let { UsedWeight(it, "poids idéal", false) } ?: real?.let { UsedWeight(it, "poids réel", true) }
+    } else {
+        real?.let { UsedWeight(it, "poids réel", false) } ?: ideal?.let { UsedWeight(it, "poids idéal", true) }
     }
 }
 
@@ -103,7 +115,6 @@ fun SedationModule(onExit: () -> Unit) {
 private fun SedationMain(onExit: () -> Unit, onSettings: () -> Unit) {
     val data by SedationStore.state.collectAsState()
     var confirmReset by remember { mutableStateOf(false) }
-    val weight = SedationInputs.weightKg()
 
     Scaffold(
         topBar = {
@@ -122,7 +133,7 @@ private fun SedationMain(onExit: () -> Unit, onSettings: () -> Unit) {
             Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            WeightCard(weight)
+            WeightCard()
 
             if (data.drugs.isEmpty()) {
                 Card(Modifier.fillMaxWidth()) {
@@ -134,26 +145,29 @@ private fun SedationMain(onExit: () -> Unit, onSettings: () -> Unit) {
                 }
             } else {
                 Text("Drogues", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                data.drugs.forEach { DrugCard(it, weight) }
+                data.drugs.forEach { DrugCard(it) }
             }
 
             val chosen = data.drugs.mapNotNull { drug ->
                 val ind = chosenIndication(drug) ?: return@mapNotNull null
-                drug to ind
+                val w = weightFor(drug) ?: return@mapNotNull null
+                Triple(drug, ind, w)
             }
-            if (chosen.isNotEmpty() && weight != null) {
+            if (chosen.isNotEmpty()) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        Text("Doses à préparer · ${formatNumber(weight, 1)} kg", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        chosen.forEachIndexed { i, (drug, ind) ->
+                        Text("Doses à préparer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        chosen.forEachIndexed { i, (drug, ind, w) ->
+                            val r = computeDose(drug, ind, w.kg)
                             if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp)) else Spacer(Modifier.height(8.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text(drug.name, style = MaterialTheme.typography.bodyLarge)
-                                    Text(ind.name, style = MaterialTheme.typography.bodySmall)
+                                    Text("${ind.name} · ${formatNumber(w.kg, 1)} kg (${w.label})", style = MaterialTheme.typography.bodySmall)
+                                    if (r.capped) Text("Dose max", style = MaterialTheme.typography.bodySmall, color = WarnColor)
                                 }
                                 Text(
-                                    "${formatDose(ind.dosePerKg * weight)} ${ind.unit.label}",
+                                    "${formatDose(r.dose)} ${ind.unit.label}",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = DoseColor,
@@ -185,29 +199,32 @@ private fun chosenIndication(drug: Drug): Indication? {
     return drug.indications.firstOrNull { it.id == id } ?: drug.indications.firstOrNull()
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WeightCard(weight: Double?) {
+private fun WeightCard() {
     val inputs = SedationInputs
+    val real = inputs.realKg()
+    val ideal = inputs.idealKg()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Poids du patient", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = !inputs.useIdeal, onClick = { inputs.useIdeal = false }, label = { Text("Poids réel") })
-                FilterChip(selected = inputs.useIdeal, onClick = { inputs.useIdeal = true }, label = { Text("Poids idéal") })
+            OutlinedTextField(
+                value = inputs.weight,
+                onValueChange = { inputs.weight = numberFilter(it) },
+                label = { Text("Poids réel") },
+                suffix = { Text("kg") },
+                singleLine = true,
+                isError = inputs.weight.isNotBlank() && real == null,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                Modifier.fillMaxWidth().clickable { inputs.showIdeal = !inputs.showIdeal },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = inputs.showIdeal, onCheckedChange = { inputs.showIdeal = it })
+                Text("Calculer le poids idéal")
             }
-            if (!inputs.useIdeal) {
-                OutlinedTextField(
-                    value = inputs.weight,
-                    onValueChange = { inputs.weight = numberFilter(it) },
-                    label = { Text("Poids") },
-                    suffix = { Text("kg") },
-                    singleLine = true,
-                    isError = inputs.weight.isNotBlank() && weight == null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
+            if (inputs.showIdeal) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = inputs.male, onClick = { inputs.male = true }, label = { Text("Homme") })
                     FilterChip(selected = !inputs.male, onClick = { inputs.male = false }, label = { Text("Femme") })
@@ -218,12 +235,12 @@ private fun WeightCard(weight: Double?) {
                     label = { Text("Taille") },
                     suffix = { Text("cm") },
                     singleLine = true,
-                    isError = inputs.height.isNotBlank() && weight == null,
+                    isError = inputs.height.isNotBlank() && ideal == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (weight != null) {
-                    Text("Poids idéal : ${formatNumber(weight, 1)} kg", fontWeight = FontWeight.Bold, color = DoseColor)
+                if (ideal != null) {
+                    Text("Poids idéal : ${formatNumber(ideal, 1)} kg", fontWeight = FontWeight.Bold, color = DoseColor)
                 }
                 Text(
                     "Formule de Devine : ${if (inputs.male) "50" else "45,5"} + 0,91 × (taille − 152,4)",
@@ -236,9 +253,11 @@ private fun WeightCard(weight: Double?) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DrugCard(drug: Drug, weight: Double?) {
+private fun DrugCard(drug: Drug) {
     val ind = chosenIndication(drug)
+    val w = weightFor(drug)
     val checked = SedationInputs.selected.containsKey(drug.id)
+    var showInfo by remember { mutableStateOf(false) }
     val toggle: () -> Unit = {
         if (checked) {
             SedationInputs.selected.remove(drug.id)
@@ -246,6 +265,7 @@ private fun DrugCard(drug: Drug, weight: Double?) {
             SedationInputs.selected[drug.id] = drug.indications.firstOrNull()?.id ?: -1L
         }
     }
+    val result = if (ind != null && w != null) computeDose(drug, ind, w.kg) else null
     Card(
         Modifier.fillMaxWidth().clickable { toggle() },
         colors = if (checked) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
@@ -254,13 +274,19 @@ private fun DrugCard(drug: Drug, weight: Double?) {
         Column(Modifier.padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = checked, onCheckedChange = { toggle() })
-                Text(drug.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                if (checked && ind != null && weight != null) {
+                Text(drug.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false))
+                if (drug.info.isNotBlank()) {
+                    IconButton(onClick = { showInfo = true }) {
+                        Icon(Icons.Outlined.Info, contentDescription = "Concentration des ampoules")
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                if (checked && ind != null && result != null) {
                     Text(
-                        "${formatDose(ind.dosePerKg * weight)} ${ind.unit.label}",
+                        "${formatDose(result.dose)} ${ind.unit.label}",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = DoseColor,
+                        color = if (result.capped) WarnColor else DoseColor,
                     )
                 }
             }
@@ -283,16 +309,43 @@ private fun DrugCard(drug: Drug, weight: Double?) {
                     )
                 }
                 if (checked && ind != null) {
-                    val detail = if (weight != null) "${formatNumber(ind.dosePerKg)} ${ind.unit.label}/kg × ${formatNumber(weight, 1)} kg"
-                    else "${formatNumber(ind.dosePerKg)} ${ind.unit.label}/kg · saisis le poids pour calculer la dose"
-                    Text(
-                        (if (drug.indications.size == 1) "${ind.name} · " else "") + detail,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (weight == null) WarnColor else Color.Unspecified,
-                    )
+                    val prefix = if (drug.indications.size == 1) "${ind.name} · " else ""
+                    val perKg = "${formatNumber(ind.dosePerKg)} ${ind.unit.label}/kg"
+                    if (w == null) {
+                        Text(
+                            prefix + perKg + " · saisis le ${if (drug.useIdeal) "poids idéal" else "poids"} pour calculer la dose",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WarnColor,
+                        )
+                    } else {
+                        Text("$prefix$perKg × ${formatNumber(w.kg, 1)} kg (${w.label})", style = MaterialTheme.typography.bodySmall)
+                        if (w.fallback) {
+                            Text(
+                                if (drug.useIdeal) "Taille non saisie : poids réel utilisé à la place du poids idéal."
+                                else "Poids réel non saisi : poids idéal utilisé à la place.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = WarnColor,
+                            )
+                        }
+                    }
+                    if (result != null && result.capped) {
+                        Text(
+                            "Dose max atteinte (calcul : ${formatDose(result.raw)} ${ind.unit.label})",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WarnColor,
+                        )
+                    }
                 }
             }
         }
+    }
+    if (showInfo) {
+        AlertDialog(
+            onDismissRequest = { showInfo = false },
+            title = { Text(drug.name) },
+            text = { Text(drug.info) },
+            confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Fermer") } },
+        )
     }
 }
 
@@ -302,7 +355,7 @@ private fun DrugCard(drug: Drug, weight: Double?) {
 
 private sealed interface SettingsDialog {
     data object NewDrug : SettingsDialog
-    data class RenameDrug(val drug: Drug) : SettingsDialog
+    data class EditDrug(val drug: Drug) : SettingsDialog
     data class DeleteDrug(val drug: Drug) : SettingsDialog
     data class AddIndication(val drug: Drug) : SettingsDialog
     data class EditIndication(val drug: Drug, val ind: Indication) : SettingsDialog
@@ -346,13 +399,14 @@ private fun SedationSettings(onBack: () -> Unit) {
                     Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(drug.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { dialog = SettingsDialog.RenameDrug(drug) }) {
-                                Icon(Icons.Filled.Edit, contentDescription = "Renommer")
+                            IconButton(onClick = { dialog = SettingsDialog.EditDrug(drug) }) {
+                                Icon(Icons.Filled.Edit, contentDescription = "Modifier la fiche")
                             }
                             IconButton(onClick = { dialog = SettingsDialog.DeleteDrug(drug) }) {
                                 Icon(Icons.Filled.Delete, contentDescription = "Supprimer la drogue")
                             }
                         }
+                        DrugSummary(drug, onEdit = { dialog = SettingsDialog.EditDrug(drug) })
                         drug.indications.forEach { ind ->
                             HorizontalDivider(Modifier.padding(vertical = 4.dp))
                             IndicationRow(
@@ -376,7 +430,8 @@ private fun SedationSettings(onBack: () -> Unit) {
                 Text("Ajouter une drogue")
             }
             Text(
-                "Touche le nom d'une indication ou sa posologie pour la modifier. Les boutons − et + changent la posologie par petits pas.",
+                "Le crayon ouvre la fiche de la drogue : nom, concentration des ampoules, dose max et poids de calcul. " +
+                    "Touche le nom d'une indication ou sa posologie pour la modifier ; − et + la changent par petits pas.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -391,12 +446,7 @@ private fun SedationSettings(onBack: () -> Unit) {
             onDismiss = { dialog = null },
             onConfirm = { drugName, name, dose, unit -> SedationStore.addDrug(drugName, name, dose, unit); dialog = null },
         )
-        is SettingsDialog.RenameDrug -> NameDialog(
-            title = "Renommer la drogue",
-            initial = d.drug.name,
-            onDismiss = { dialog = null },
-            onConfirm = { SedationStore.renameDrug(d.drug.id, it); dialog = null },
-        )
+        is SettingsDialog.EditDrug -> DrugDialog(d.drug, onDismiss = { dialog = null })
         is SettingsDialog.DeleteDrug -> ConfirmDialog(
             text = "Supprimer ${d.drug.name} et toutes ses indications ?",
             onDismiss = { dialog = null },
@@ -509,22 +559,87 @@ private fun IndicationDialog(
     )
 }
 
+/** Résumé de la fiche sous le nom de la drogue, dans les paramètres. */
 @Composable
-private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var name by remember { mutableStateOf(initial) }
+private fun DrugSummary(drug: Drug, onEdit: () -> Unit) {
+    val lines = listOfNotNull(
+        "Calcul sur le ${if (drug.useIdeal) "poids idéal" else "poids réel"}",
+        drug.maxDose?.let { "Dose max : ${formatNumber(it)} ${drug.maxUnit.label}" },
+        drug.info.takeIf { it.isNotBlank() }?.let { "ⓘ $it" },
+    )
+    Text(
+        lines.joinToString("\n"),
+        style = MaterialTheme.typography.bodySmall,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onEdit).padding(bottom = 4.dp),
+    )
+}
+
+/** Fiche de la drogue : nom, concentration des ampoules, dose max et poids de calcul. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DrugDialog(drug: Drug, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf(drug.name) }
+    var info by remember { mutableStateOf(drug.info) }
+    var max by remember { mutableStateOf(drug.maxDose?.let { formatNumber(it) } ?: "") }
+    var maxUnit by remember { mutableStateOf(drug.maxUnit) }
+    var useIdeal by remember { mutableStateOf(drug.useIdeal) }
+    val maxValue = parseNumber(max)?.takeIf { it > 0 }
+    val valid = name.isNotBlank() && (max.isBlank() || maxValue != null)
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = { Text("Fiche de la drogue") },
         text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it.take(40) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(40) },
+                    label = { Text("Nom") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = info,
+                    onValueChange = { info = it.take(300) },
+                    label = { Text("Concentration des ampoules (i)") },
+                    placeholder = { Text("Ex. 200 mg / 20 mL, soit 10 mg/mL") },
+                    minLines = 2,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = max,
+                    onValueChange = { max = numberFilter(it) },
+                    label = { Text("Dose max (facultatif)") },
+                    suffix = { Text(maxUnit.label) },
+                    singleLine = true,
+                    isError = max.isNotBlank() && maxValue == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DoseUnit.entries.forEach { u ->
+                        FilterChip(selected = maxUnit == u, onClick = { maxUnit = u }, label = { Text(u.label) })
+                    }
+                }
+                Text("Poids de calcul", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Row(Modifier.fillMaxWidth().clickable { useIdeal = false }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = !useIdeal, onCheckedChange = { useIdeal = false })
+                    Text("Poids réel")
+                }
+                Row(Modifier.fillMaxWidth().clickable { useIdeal = true }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = useIdeal, onCheckedChange = { useIdeal = true })
+                    Text("Poids idéal")
+                }
+            }
         },
-        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onConfirm(name) }) { Text("Enregistrer") } },
+        confirmButton = {
+            TextButton(enabled = valid, onClick = {
+                SedationStore.editDrug(drug.id, name, info, if (max.isBlank()) null else maxValue, maxUnit, useIdeal)
+                onDismiss()
+            }) { Text("Enregistrer") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
     )
 }

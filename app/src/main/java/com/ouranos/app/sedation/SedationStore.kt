@@ -21,7 +21,36 @@ enum class DoseUnit(val label: String) {
 /** Une indication d'une drogue (par exemple « Induction » ou « Sédation procédurale ») et sa posologie par kilo. */
 data class Indication(val id: Long, val name: String, val dosePerKg: Double, val unit: DoseUnit)
 
-data class Drug(val id: Long, val name: String, val indications: List<Indication>)
+/**
+ * Fiche d'une drogue : ses indications, un texte libre sur les ampoules (affiché par le « i »),
+ * une dose maximale facultative et le poids sur lequel la doser.
+ */
+data class Drug(
+    val id: Long,
+    val name: String,
+    val indications: List<Indication>,
+    val info: String = "",
+    val maxDose: Double? = null,
+    val maxUnit: DoseUnit = DoseUnit.MG,
+    val useIdeal: Boolean = false,
+)
+
+/** Dose calculée pour une drogue : [dose] est plafonnée à la dose max, [raw] est le calcul brut. */
+data class DoseResult(val dose: Double, val raw: Double, val capped: Boolean)
+
+/** Conversion entre unités (mg et µg seulement) ; null si impossible. */
+fun convertDose(v: Double, from: DoseUnit, to: DoseUnit): Double? = when {
+    from == to -> v
+    from == DoseUnit.MG && to == DoseUnit.UG -> v * 1000
+    from == DoseUnit.UG && to == DoseUnit.MG -> v / 1000
+    else -> null
+}
+
+fun computeDose(drug: Drug, ind: Indication, weightKg: Double): DoseResult {
+    val raw = ind.dosePerKg * weightKg
+    val max = drug.maxDose?.let { convertDose(it, drug.maxUnit, ind.unit) }
+    return if (max != null && raw > max) DoseResult(max, raw, true) else DoseResult(raw, raw, false)
+}
 
 data class SedationData(val drugs: List<Drug> = emptyList())
 
@@ -84,7 +113,10 @@ object SedationStore {
         d.copy(drugs = d.drugs + Drug(id, name.trim(), listOf(Indication(id + 1, indication.trim(), roundDose(dosePerKg), unit))))
     }
 
-    fun renameDrug(drugId: Long, name: String) = changeDrug(drugId) { it.copy(name = name.trim()) }
+    fun editDrug(drugId: Long, name: String, info: String, maxDose: Double?, maxUnit: DoseUnit, useIdeal: Boolean) =
+        changeDrug(drugId) {
+            it.copy(name = name.trim(), info = info.trim(), maxDose = maxDose?.let(::roundDose), maxUnit = maxUnit, useIdeal = useIdeal)
+        }
 
     fun deleteDrug(drugId: Long) = update { d -> d.copy(drugs = d.drugs.filterNot { it.id == drugId }) }
 
@@ -122,11 +154,14 @@ object SedationStore {
         put("version", 1)
         put("drugs", JSONArray().apply {
             d.drugs.forEach { drug ->
-                put(JSONObject().put("id", drug.id).put("name", drug.name).put("indications", JSONArray().apply {
+                val o = JSONObject().put("id", drug.id).put("name", drug.name).put("indications", JSONArray().apply {
                     drug.indications.forEach {
                         put(JSONObject().put("id", it.id).put("name", it.name).put("dose", it.dosePerKg).put("unit", it.unit.name))
                     }
-                }))
+                })
+                o.put("info", drug.info).put("maxUnit", drug.maxUnit.name).put("useIdeal", drug.useIdeal)
+                drug.maxDose?.let { o.put("maxDose", it) }
+                put(o)
             }
         })
     }.toString()
@@ -141,6 +176,10 @@ object SedationStore {
                 (0 until inds.length()).map { inds.getJSONObject(it) }.map {
                     Indication(it.getLong("id"), it.getString("name"), it.getDouble("dose"), DoseUnit.of(it.optString("unit")))
                 },
+                info = o.optString("info", ""),
+                maxDose = if (o.has("maxDose")) o.getDouble("maxDose") else null,
+                maxUnit = DoseUnit.of(o.optString("maxUnit")),
+                useIdeal = o.optBoolean("useIdeal", false),
             )
         })
     }
