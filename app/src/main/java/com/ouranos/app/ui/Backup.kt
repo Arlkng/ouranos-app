@@ -23,6 +23,7 @@ object Backup {
         BackupPart("notes", "Notes", listOf("notes.json"), emptyList()),
         BackupPart("repcount", "RepCount (séances, routines, poids, mensurations, nutrition)", listOf("repcount.json"), emptyList()),
         BackupPart("beeper", "Beeper (séries)", emptyList(), listOf("beeper")),
+        BackupPart("sedations", "Sédations (drogues et posologies)", listOf("sedations.json"), emptyList()),
         BackupPart("app", "Organisation des modules et préférences", listOf("modules_layout.json"), listOf("app_prefs", "recent_modules")),
     )
 
