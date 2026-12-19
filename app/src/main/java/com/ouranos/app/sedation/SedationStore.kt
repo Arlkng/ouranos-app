@@ -22,7 +22,20 @@ enum class DoseUnit(val label: String) {
  * Une indication d'une drogue (par exemple « Induction » ou « Entretien de sédation ») et sa posologie par kilo,
  * en bolus ou par heure ([perHour]) pour l'entretien.
  */
-data class Indication(val id: Long, val name: String, val dosePerKg: Double, val unit: DoseUnit, val perHour: Boolean = false) {
+data class Indication(
+    val id: Long,
+    val name: String,
+    /** Posologie par kilo ; c'est la dose minimale quand une dose maximale est donnée. */
+    val dosePerKg: Double,
+    val unit: DoseUnit,
+    val perHour: Boolean = false,
+    /** Dose maximale par kilo, facultative : la posologie devient une fourchette. */
+    val maxPerKg: Double? = null,
+) {
+    /** « 0,3 mg/kg » ou « 1 – 4 mg/kg/h ». */
+    val posoText: String
+        get() = (if (maxPerKg != null) "${formatNumber(dosePerKg)} – ${formatNumber(maxPerKg)}" else formatNumber(dosePerKg)) + " $posoLabel"
+
     /** « mg/kg » ou « mg/kg/h ». */
     val posoLabel: String get() = "${unit.label}/kg" + if (perHour) "/h" else ""
     /** « mg » ou « mg/h ». */
@@ -49,8 +62,16 @@ data class Drug(
     val remarks: String = "",
 )
 
-/** Dose calculée pour une drogue : [dose] est plafonnée à la dose max, [raw] est le calcul brut. */
-data class DoseResult(val dose: Double, val raw: Double, val capped: Boolean)
+/**
+ * Dose calculée pour une drogue : [dose] (minimale) et [high] (maximale, si fourchette) sont plafonnées
+ * à la dose max d'un bolus ; [raw] et [highRaw] sont les calculs bruts.
+ */
+data class DoseResult(val dose: Double, val raw: Double, val high: Double?, val highRaw: Double?, val capped: Boolean) {
+    /** « 21 » ou « 70 – 280 ». */
+    val text: String get() = if (high != null && high > dose) "${formatDose(dose)} – ${formatDose(high)}" else formatDose(dose)
+    /** Calcul brut, affiché quand la dose est plafonnée. */
+    val rawText: String get() = if (highRaw != null) "${formatDose(raw)} – ${formatDose(highRaw)}" else formatDose(raw)
+}
 
 /** Conversion entre unités (mg et µg seulement) ; null si impossible. */
 fun convertDose(v: Double, from: DoseUnit, to: DoseUnit): Double? = when {
@@ -62,9 +83,12 @@ fun convertDose(v: Double, from: DoseUnit, to: DoseUnit): Double? = when {
 
 fun computeDose(drug: Drug, ind: Indication, weightKg: Double): DoseResult {
     val raw = ind.dosePerKg * weightKg
+    val highRaw = ind.maxPerKg?.let { it * weightKg }
     // La dose max s'applique aux bolus, pas aux débits par heure.
     val max = if (ind.perHour) null else drug.maxDose?.let { convertDose(it, drug.maxUnit, ind.unit) }
-    return if (max != null && raw > max) DoseResult(max, raw, true) else DoseResult(raw, raw, false)
+    fun cap(v: Double) = if (max != null && v > max) max else v
+    val capped = max != null && (raw > max || (highRaw != null && highRaw > max))
+    return DoseResult(cap(raw), raw, highRaw?.let(::cap), highRaw, capped)
 }
 
 data class SedationData(
@@ -142,12 +166,12 @@ object SedationStore {
         d.copy(customIndications = d.customIndications.filterNot { c -> names.any { it.equals(c, ignoreCase = true) } })
 
     /** Crée une drogue avec sa première indication ; renvoie son id. */
-    fun addDrug(name: String, indication: String, dosePerKg: Double, unit: DoseUnit, perHour: Boolean): Long {
+    fun addDrug(name: String, indication: String, dosePerKg: Double, maxPerKg: Double?, unit: DoseUnit, perHour: Boolean): Long {
         var id = 0L
         update { d0 ->
             val d = withCustom(d0, indication)
             id = nextId(d)
-            d.copy(drugs = d.drugs + Drug(id, name.trim(), listOf(Indication(id + 1, indication.trim(), roundDose(dosePerKg), unit, perHour))))
+            d.copy(drugs = d.drugs + Drug(id, name.trim(), listOf(Indication(id + 1, indication.trim(), roundDose(dosePerKg), unit, perHour, maxPerKg?.let(::roundDose)))))
         }
         return id
     }
@@ -165,26 +189,35 @@ object SedationStore {
         withoutCustom(d, names).copy(drugs = d.drugs.filterNot { it.id == drugId })
     }
 
-    fun addIndication(drugId: Long, name: String, dosePerKg: Double, unit: DoseUnit, perHour: Boolean) = update { d0 ->
+    fun addIndication(drugId: Long, name: String, dosePerKg: Double, maxPerKg: Double?, unit: DoseUnit, perHour: Boolean) = update { d0 ->
         val d = withCustom(d0, name)
         val id = nextId(d)
         d.copy(drugs = d.drugs.map {
-            if (it.id == drugId) it.copy(indications = it.indications + Indication(id, name.trim(), roundDose(dosePerKg), unit, perHour)) else it
+            if (it.id == drugId) it.copy(indications = it.indications + Indication(id, name.trim(), roundDose(dosePerKg), unit, perHour, maxPerKg?.let(::roundDose))) else it
         })
     }
 
-    fun editIndication(drugId: Long, indicationId: Long, name: String, dosePerKg: Double, unit: DoseUnit, perHour: Boolean) = update { d0 ->
+    fun editIndication(
+        drugId: Long, indicationId: Long, name: String, dosePerKg: Double, maxPerKg: Double?, unit: DoseUnit, perHour: Boolean,
+    ) = update { d0 ->
         val d = withCustom(d0, name)
         d.copy(drugs = d.drugs.map { drug ->
             if (drug.id != drugId) drug
             else drug.copy(indications = drug.indications.map {
-                if (it.id == indicationId) it.copy(name = name.trim(), dosePerKg = roundDose(dosePerKg), unit = unit, perHour = perHour) else it
+                if (it.id == indicationId) it.copy(
+                    name = name.trim(), dosePerKg = roundDose(dosePerKg), unit = unit, perHour = perHour,
+                    maxPerKg = maxPerKg?.let(::roundDose),
+                ) else it
             })
         })
     }
 
     fun setDose(drugId: Long, indicationId: Long, dosePerKg: Double) = changeDrug(drugId) { drug ->
         drug.copy(indications = drug.indications.map { if (it.id == indicationId) it.copy(dosePerKg = roundDose(dosePerKg)) else it })
+    }
+
+    fun setMaxDose(drugId: Long, indicationId: Long, maxPerKg: Double) = changeDrug(drugId) { drug ->
+        drug.copy(indications = drug.indications.map { if (it.id == indicationId) it.copy(maxPerKg = roundDose(maxPerKg)) else it })
     }
 
     /** Supprimer une indication écrite avec « Autre » la retire aussi de la liste proposée. */
@@ -211,10 +244,10 @@ object SedationStore {
             d.drugs.forEach { drug ->
                 val o = JSONObject().put("id", drug.id).put("name", drug.name).put("indications", JSONArray().apply {
                     drug.indications.forEach {
-                        put(
-                            JSONObject().put("id", it.id).put("name", it.name).put("dose", it.dosePerKg)
-                                .put("unit", it.unit.name).put("perHour", it.perHour)
-                        )
+                        val i = JSONObject().put("id", it.id).put("name", it.name).put("dose", it.dosePerKg)
+                            .put("unit", it.unit.name).put("perHour", it.perHour)
+                        it.maxPerKg?.let { m -> i.put("doseMax", m) }
+                        put(i)
                     }
                 })
                 o.put("info", drug.info).put("maxUnit", drug.maxUnit.name).put("useIdeal", drug.useIdeal).put("remarks", drug.remarks)
@@ -238,6 +271,7 @@ object SedationStore {
                     Indication(
                         it.getLong("id"), it.getString("name"), it.getDouble("dose"), DoseUnit.of(it.optString("unit")),
                         it.optBoolean("perHour", false),
+                        if (it.has("doseMax")) it.getDouble("doseMax") else null,
                     )
                 },
                 info = o.optString("info", ""),
