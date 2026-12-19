@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -19,7 +19,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Remove
@@ -28,7 +30,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
@@ -44,12 +45,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,10 +59,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 private val DoseColor = Color(0xFF7FD8A6)
 private val WarnColor = Color(0xFFFF9E8A)
+
+private val frenchOrder = java.text.Collator.getInstance(java.util.Locale.FRENCH).apply { strength = java.text.Collator.PRIMARY }
+
+private fun sortedDrugs(drugs: List<Drug>) = drugs.sortedWith(compareBy<Drug, String>(frenchOrder) { it.name })
+
+/** Une drogue ajoutée sur la page principale, avec l'indication choisie. */
+private data class Pick(val drugId: Long, val indicationId: Long)
 
 /** Saisies de la page principale : gardées tant que l'appli est ouverte, effacées par Reset. */
 private object SedationInputs {
@@ -69,12 +78,10 @@ private object SedationInputs {
     var showIdeal by mutableStateOf(false)
     var height by mutableStateOf("")
     var male by mutableStateOf(true)
-
-    /** Drogue cochée -> indication choisie. */
-    val selected = mutableStateMapOf<Long, Long>()
+    val picks = mutableStateListOf<Pick>()
 
     fun clear() {
-        weight = ""; showIdeal = false; height = ""; male = true; selected.clear()
+        weight = ""; showIdeal = false; height = ""; male = true; picks.clear()
     }
 
     fun realKg(): Double? = parseNumber(weight)?.takeIf { it > 0 && it <= 400 }
@@ -98,16 +105,30 @@ private fun weightFor(drug: Drug): UsedWeight? {
 
 private fun numberFilter(v: String) = v.filter { it.isDigit() || it == ',' || it == '.' }.take(7)
 
+private sealed interface Screen {
+    data object Main : Screen
+    data object Settings : Screen
+    data class Sheet(val drugId: Long) : Screen
+}
+
 @Composable
 fun SedationModule(onExit: () -> Unit) {
-    var showSettings by rememberSaveable { mutableStateOf(false) }
-    BackHandler(enabled = showSettings) { showSettings = false }
-    if (showSettings) SedationSettings(onBack = { showSettings = false })
-    else SedationMain(onExit = onExit, onSettings = { showSettings = true })
+    var screen by remember { mutableStateOf<Screen>(Screen.Main) }
+    BackHandler(enabled = screen != Screen.Main) {
+        screen = if (screen is Screen.Sheet) Screen.Settings else Screen.Main
+    }
+    when (val s = screen) {
+        Screen.Main -> SedationMain(onExit = onExit, onSettings = { screen = Screen.Settings })
+        Screen.Settings -> SedationSettings(
+            onBack = { screen = Screen.Main },
+            onOpen = { screen = Screen.Sheet(it) },
+        )
+        is Screen.Sheet -> DrugSheet(s.drugId, onBack = { screen = Screen.Settings })
+    }
 }
 
 // ---------------------------------------------------------------------------
-// Page principale : poids puis drogues à cocher.
+// Page principale : poids, puis drogues ajoutées une à une.
 // ---------------------------------------------------------------------------
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -115,6 +136,7 @@ fun SedationModule(onExit: () -> Unit) {
 private fun SedationMain(onExit: () -> Unit, onSettings: () -> Unit) {
     val data by SedationStore.state.collectAsState()
     var confirmReset by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -135,46 +157,25 @@ private fun SedationMain(onExit: () -> Unit, onSettings: () -> Unit) {
         ) {
             WeightCard()
 
+            SedationInputs.picks.toList().forEach { pick ->
+                val drug = data.drugs.firstOrNull { it.id == pick.drugId } ?: return@forEach
+                val ind = drug.indications.firstOrNull { it.id == pick.indicationId } ?: return@forEach
+                PickCard(drug, ind, onRemove = { SedationInputs.picks.remove(pick) })
+            }
+
             if (data.drugs.isEmpty()) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Aucune drogue pour l'instant.", fontWeight = FontWeight.SemiBold)
-                        Text("Ajoute tes drogues, leurs indications et leurs posologies avec l'icône ⚙ en haut à droite.")
+                        Text("Crée tes drogues, leurs indications et leurs posologies avec l'icône ⚙ en haut à droite.")
                         Button(onClick = onSettings) { Text("Ouvrir les paramètres") }
                     }
                 }
             } else {
-                Text("Drogues", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                data.drugs.forEach { DrugCard(it) }
-            }
-
-            val chosen = data.drugs.mapNotNull { drug ->
-                val ind = chosenIndication(drug) ?: return@mapNotNull null
-                val w = weightFor(drug) ?: return@mapNotNull null
-                Triple(drug, ind, w)
-            }
-            if (chosen.isNotEmpty()) {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("Doses à préparer", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        chosen.forEachIndexed { i, (drug, ind, w) ->
-                            val r = computeDose(drug, ind, w.kg)
-                            if (i > 0) HorizontalDivider(Modifier.padding(vertical = 8.dp)) else Spacer(Modifier.height(8.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(drug.name, style = MaterialTheme.typography.bodyLarge)
-                                    Text("${ind.name} · ${formatNumber(w.kg, 1)} kg (${w.label})", style = MaterialTheme.typography.bodySmall)
-                                    if (r.capped) Text("Dose max", style = MaterialTheme.typography.bodySmall, color = WarnColor)
-                                }
-                                Text(
-                                    "${formatDose(r.dose)} ${ind.unit.label}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = DoseColor,
-                                )
-                            }
-                        }
-                    }
+                Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Ajouter une drogue")
                 }
             }
 
@@ -183,20 +184,25 @@ private fun SedationMain(onExit: () -> Unit, onSettings: () -> Unit) {
         }
     }
 
+    if (adding) {
+        AddPickDialog(
+            drugs = sortedDrugs(data.drugs),
+            onDismiss = { adding = false },
+            onPick = { drug, ind ->
+                val pick = Pick(drug.id, ind.id)
+                if (pick !in SedationInputs.picks) SedationInputs.picks.add(pick)
+                adding = false
+            },
+        )
+    }
     if (confirmReset) {
         AlertDialog(
             onDismissRequest = { confirmReset = false },
-            text = { Text("Effacer le poids et les drogues cochées ?") },
+            text = { Text("Effacer le poids et les drogues ajoutées ?") },
             confirmButton = { TextButton(onClick = { SedationInputs.clear(); confirmReset = false }) { Text("Effacer") } },
             dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Annuler") } },
         )
     }
-}
-
-/** Indication retenue pour une drogue cochée (la première si celle choisie a été supprimée). */
-private fun chosenIndication(drug: Drug): Indication? {
-    val id = SedationInputs.selected[drug.id] ?: return null
-    return drug.indications.firstOrNull { it.id == id } ?: drug.indications.firstOrNull()
 }
 
 @Composable
@@ -251,90 +257,65 @@ private fun WeightCard() {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Carte d'une drogue ajoutée : indication, dose calculée, avertissements. */
 @Composable
-private fun DrugCard(drug: Drug) {
-    val ind = chosenIndication(drug)
+private fun PickCard(drug: Drug, ind: Indication, onRemove: () -> Unit) {
     val w = weightFor(drug)
-    val checked = SedationInputs.selected.containsKey(drug.id)
+    val result = w?.let { computeDose(drug, ind, it.kg) }
     var showInfo by remember { mutableStateOf(false) }
-    val toggle: () -> Unit = {
-        if (checked) {
-            SedationInputs.selected.remove(drug.id)
-        } else {
-            SedationInputs.selected[drug.id] = drug.indications.firstOrNull()?.id ?: -1L
-        }
-    }
-    val result = if (ind != null && w != null) computeDose(drug, ind, w.kg) else null
-    Card(
-        Modifier.fillMaxWidth().clickable { toggle() },
-        colors = if (checked) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-        else CardDefaults.cardColors(),
-    ) {
-        Column(Modifier.padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = checked, onCheckedChange = { toggle() })
-                Text(drug.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false))
-                if (drug.info.isNotBlank()) {
+                Text(
+                    drug.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (drug.info.isNotBlank() || drug.remarks.isNotBlank()) {
                     IconButton(onClick = { showInfo = true }) {
-                        Icon(Icons.Outlined.Info, contentDescription = "Concentration des ampoules")
+                        Icon(Icons.Outlined.Info, contentDescription = "Informations sur la drogue")
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                if (checked && ind != null && result != null) {
+                if (result != null) {
                     Text(
-                        "${formatDose(result.dose)} ${ind.unit.label}",
+                        "${formatDose(result.dose)} ${ind.doseLabel}",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = if (result.capped) WarnColor else DoseColor,
                     )
                 }
+                IconButton(onClick = onRemove) { Icon(Icons.Filled.Close, contentDescription = "Retirer") }
             }
-            Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                when {
-                    drug.indications.isEmpty() ->
-                        Text("Aucune indication : ajoute-la dans les paramètres.", style = MaterialTheme.typography.bodySmall)
-                    checked && drug.indications.size > 1 -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        drug.indications.forEach { i ->
-                            FilterChip(
-                                selected = i.id == ind?.id,
-                                onClick = { SedationInputs.selected[drug.id] = i.id },
-                                label = { Text("${i.name} · ${formatNumber(i.dosePerKg)} ${i.unit.label}/kg") },
-                            )
-                        }
-                    }
-                    !checked -> Text(
-                        drug.indications.joinToString(" · ") { "${it.name} ${formatNumber(it.dosePerKg)} ${it.unit.label}/kg" },
+            Column(Modifier.padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(ind.name, style = MaterialTheme.typography.bodyMedium)
+                val perKg = "${formatNumber(ind.dosePerKg)} ${ind.posoLabel}"
+                if (w == null) {
+                    Text(
+                        "$perKg · saisis le ${if (drug.useIdeal) "poids idéal" else "poids"} pour calculer la dose",
                         style = MaterialTheme.typography.bodySmall,
+                        color = WarnColor,
                     )
+                } else {
+                    Text("$perKg × ${formatNumber(w.kg, 1)} kg (${w.label})", style = MaterialTheme.typography.bodySmall)
+                    if (w.fallback) {
+                        Text(
+                            if (drug.useIdeal) "Taille non saisie : poids réel utilisé à la place du poids idéal."
+                            else "Poids réel non saisi : poids idéal utilisé à la place.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WarnColor,
+                        )
+                    }
                 }
-                if (checked && ind != null) {
-                    val prefix = if (drug.indications.size == 1) "${ind.name} · " else ""
-                    val perKg = "${formatNumber(ind.dosePerKg)} ${ind.unit.label}/kg"
-                    if (w == null) {
-                        Text(
-                            prefix + perKg + " · saisis le ${if (drug.useIdeal) "poids idéal" else "poids"} pour calculer la dose",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = WarnColor,
-                        )
-                    } else {
-                        Text("$prefix$perKg × ${formatNumber(w.kg, 1)} kg (${w.label})", style = MaterialTheme.typography.bodySmall)
-                        if (w.fallback) {
-                            Text(
-                                if (drug.useIdeal) "Taille non saisie : poids réel utilisé à la place du poids idéal."
-                                else "Poids réel non saisi : poids idéal utilisé à la place.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = WarnColor,
-                            )
-                        }
-                    }
-                    if (result != null && result.capped) {
-                        Text(
-                            "Dose max atteinte (calcul : ${formatDose(result.raw)} ${ind.unit.label})",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = WarnColor,
-                        )
-                    }
+                if (result != null && result.capped) {
+                    Text(
+                        "Dose max atteinte (calcul : ${formatDose(result.raw)} ${ind.doseLabel})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WarnColor,
+                    )
                 }
             }
         }
@@ -343,35 +324,87 @@ private fun DrugCard(drug: Drug) {
         AlertDialog(
             onDismissRequest = { showInfo = false },
             title = { Text(drug.name) },
-            text = { Text(drug.info) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (drug.info.isNotBlank()) InfoBlock("Concentration des ampoules", drug.info)
+                    if (drug.remarks.isNotBlank()) InfoBlock("Remarques", drug.remarks)
+                }
+            },
             confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Fermer") } },
         )
     }
 }
 
-// ---------------------------------------------------------------------------
-// Paramètres : ajouter ou retirer des drogues, des indications, régler les posologies.
-// ---------------------------------------------------------------------------
-
-private sealed interface SettingsDialog {
-    data object NewDrug : SettingsDialog
-    data class EditDrug(val drug: Drug) : SettingsDialog
-    data class DeleteDrug(val drug: Drug) : SettingsDialog
-    data class AddIndication(val drug: Drug) : SettingsDialog
-    data class EditIndication(val drug: Drug, val ind: Indication) : SettingsDialog
-    data class DeleteIndication(val drug: Drug, val ind: Indication) : SettingsDialog
+@Composable
+private fun InfoBlock(title: String, text: String) {
+    Column {
+        Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Text(text)
+    }
 }
+
+/** Choix d'une drogue dans la liste, puis de son indication. */
+@Composable
+private fun AddPickDialog(drugs: List<Drug>, onDismiss: () -> Unit, onPick: (Drug, Indication) -> Unit) {
+    var chosen by remember { mutableStateOf<Drug?>(null) }
+    val drug = chosen
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(drug?.name ?: "Choisir une drogue") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                if (drug == null) {
+                    drugs.forEachIndexed { i, d ->
+                        if (i > 0) HorizontalDivider()
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                if (d.indications.size == 1) onPick(d, d.indications.first()) else chosen = d
+                            }.padding(vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(d.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                        }
+                    }
+                } else if (drug.indications.isEmpty()) {
+                    Text("Aucune indication pour cette drogue : ajoute-la dans sa fiche, depuis l'icône ⚙.")
+                } else {
+                    Text("Choisis l'indication", style = MaterialTheme.typography.bodySmall)
+                    drug.indications.forEachIndexed { i, ind ->
+                        if (i > 0) HorizontalDivider()
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onPick(drug, ind) }.padding(vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(ind.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                            Text("${formatNumber(ind.dosePerKg)} ${ind.posoLabel}", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            if (drug != null) TextButton(onClick = { chosen = null }) { Text("Retour") }
+            else TextButton(onClick = onDismiss) { Text("Annuler") }
+        },
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Paramètres : liste des drogues, puis la fiche de chacune.
+// ---------------------------------------------------------------------------
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SedationSettings(onBack: () -> Unit) {
+private fun SedationSettings(onBack: () -> Unit, onOpen: (Long) -> Unit) {
     val data by SedationStore.state.collectAsState()
-    var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
+    var creating by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Drogues et posologies") },
+                title = { Text("Drogues") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour") }
                 },
@@ -380,12 +413,12 @@ private fun SedationSettings(onBack: () -> Unit) {
     ) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (data.drugs.isEmpty()) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Ajoute une drogue avec le bouton ci-dessous, ou pars d'une liste de départ que tu ajusteras.")
+                        Text("Crée une drogue avec le bouton ci-dessous, ou pars d'une liste de départ que tu ajusteras.")
                         OutlinedButton(onClick = { SedationStore.addStarterList() }) { Text("Ajouter une liste de départ") }
                         Text(
                             "Étomidate, kétamine, propofol, midazolam, sufentanil, succinylcholine, rocuronium : posologies adultes usuelles, à vérifier avant usage.",
@@ -394,44 +427,114 @@ private fun SedationSettings(onBack: () -> Unit) {
                     }
                 }
             }
-            data.drugs.forEach { drug ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(drug.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { dialog = SettingsDialog.EditDrug(drug) }) {
-                                Icon(Icons.Filled.Edit, contentDescription = "Modifier la fiche")
-                            }
-                            IconButton(onClick = { dialog = SettingsDialog.DeleteDrug(drug) }) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Supprimer la drogue")
-                            }
-                        }
-                        DrugSummary(drug, onEdit = { dialog = SettingsDialog.EditDrug(drug) })
-                        drug.indications.forEach { ind ->
-                            HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                            IndicationRow(
-                                ind,
-                                onEdit = { dialog = SettingsDialog.EditIndication(drug, ind) },
-                                onDelete = { dialog = SettingsDialog.DeleteIndication(drug, ind) },
-                                onDose = { SedationStore.setDose(drug.id, ind.id, it) },
-                            )
-                        }
-                        TextButton(onClick = { dialog = SettingsDialog.AddIndication(drug) }) {
-                            Icon(Icons.Filled.Add, contentDescription = null)
-                            Spacer(Modifier.width(4.dp))
-                            Text("Ajouter une indication")
-                        }
+            sortedDrugs(data.drugs).forEach { drug ->
+                Card(Modifier.fillMaxWidth().clickable { onOpen(drug.id) }) {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(drug.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Ouvrir la fiche")
                     }
                 }
             }
-            Button(onClick = { dialog = SettingsDialog.NewDrug }, modifier = Modifier.fillMaxWidth()) {
+            Spacer(Modifier.width(4.dp))
+            Button(onClick = { creating = true }, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Filled.Add, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Ajouter une drogue")
+                Text("Créer une drogue")
+            }
+        }
+    }
+
+    if (creating) {
+        IndicationDialog(
+            title = "Nouvelle drogue",
+            choices = data.indicationChoices,
+            askDrugName = true,
+            initial = null,
+            onDismiss = { creating = false },
+            onConfirm = { drugName, name, dose, unit, perHour ->
+                val id = SedationStore.addDrug(drugName, name, dose, unit, perHour)
+                creating = false
+                onOpen(id)
+            },
+        )
+    }
+}
+
+private sealed interface SheetDialog {
+    data object EditDrug : SheetDialog
+    data object DeleteDrug : SheetDialog
+    data object AddIndication : SheetDialog
+    data class EditIndication(val ind: Indication) : SheetDialog
+    data class DeleteIndication(val ind: Indication) : SheetDialog
+}
+
+/** Fiche d'une drogue : résumé de toutes ses informations, modifiables. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DrugSheet(drugId: Long, onBack: () -> Unit) {
+    val data by SedationStore.state.collectAsState()
+    val drug = data.drugs.firstOrNull { it.id == drugId }
+    LaunchedEffect(drug == null) { if (drug == null) onBack() }
+    if (drug == null) return
+    var dialog by remember { mutableStateOf<SheetDialog?>(null) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(drug.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Retour") }
+                },
+                actions = {
+                    IconButton(onClick = { dialog = SheetDialog.EditDrug }) { Icon(Icons.Filled.Edit, contentDescription = "Modifier la fiche") }
+                    IconButton(onClick = { dialog = SheetDialog.DeleteDrug }) { Icon(Icons.Filled.Delete, contentDescription = "Supprimer la drogue") }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp)) {
+                    Text("Indications", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (drug.indications.isEmpty()) {
+                        Text("Aucune indication.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
+                    }
+                    drug.indications.forEachIndexed { i, ind ->
+                        if (i > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                        IndicationRow(
+                            ind,
+                            onEdit = { dialog = SheetDialog.EditIndication(ind) },
+                            onDelete = { dialog = SheetDialog.DeleteIndication(ind) },
+                            onDose = { SedationStore.setDose(drug.id, ind.id, it) },
+                        )
+                    }
+                    TextButton(onClick = { dialog = SheetDialog.AddIndication }) {
+                        Icon(Icons.Filled.Add, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Ajouter une indication")
+                    }
+                }
+            }
+
+            Card(Modifier.fillMaxWidth().clickable { dialog = SheetDialog.EditDrug }) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Fiche", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    SheetLine("Concentration des ampoules", drug.info.ifBlank { "—" })
+                    SheetLine("Dose max (bolus)", drug.maxDose?.let { "${formatNumber(it)} ${drug.maxUnit.label}" } ?: "—")
+                    SheetLine("Poids de calcul", if (drug.useIdeal) "Poids idéal" else "Poids réel")
+                    SheetLine("Remarques", drug.remarks.ifBlank { "—" })
+                    TextButton(onClick = { dialog = SheetDialog.EditDrug }) {
+                        Icon(Icons.Filled.Edit, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Modifier la fiche")
+                    }
+                }
             }
             Text(
-                "Le crayon ouvre la fiche de la drogue : nom, concentration des ampoules, dose max et poids de calcul. " +
-                    "Touche le nom d'une indication ou sa posologie pour la modifier ; − et + la changent par petits pas.",
+                "Touche le nom d'une indication ou sa posologie pour la modifier ; − et + la changent par petits pas.",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -439,75 +542,100 @@ private fun SedationSettings(onBack: () -> Unit) {
 
     when (val d = dialog) {
         null -> Unit
-        SettingsDialog.NewDrug -> IndicationDialog(
-            title = "Nouvelle drogue",
-            askDrugName = true,
-            initial = null,
+        SheetDialog.EditDrug -> DrugDialog(drug, onDismiss = { dialog = null })
+        SheetDialog.DeleteDrug -> ConfirmDialog(
+            text = "Supprimer ${drug.name} et toute sa fiche ?",
             onDismiss = { dialog = null },
-            onConfirm = { drugName, name, dose, unit -> SedationStore.addDrug(drugName, name, dose, unit); dialog = null },
+            onConfirm = {
+                dialog = null
+                SedationInputs.picks.removeAll { it.drugId == drug.id }
+                SedationStore.deleteDrug(drug.id)
+            },
         )
-        is SettingsDialog.EditDrug -> DrugDialog(d.drug, onDismiss = { dialog = null })
-        is SettingsDialog.DeleteDrug -> ConfirmDialog(
-            text = "Supprimer ${d.drug.name} et toutes ses indications ?",
-            onDismiss = { dialog = null },
-            onConfirm = { SedationStore.deleteDrug(d.drug.id); SedationInputs.selected.remove(d.drug.id); dialog = null },
-        )
-        is SettingsDialog.AddIndication -> IndicationDialog(
-            title = "Indication · ${d.drug.name}",
+        SheetDialog.AddIndication -> IndicationDialog(
+            title = "Indication · ${drug.name}",
+            choices = data.indicationChoices,
             askDrugName = false,
             initial = null,
             onDismiss = { dialog = null },
-            onConfirm = { _, name, dose, unit -> SedationStore.addIndication(d.drug.id, name, dose, unit); dialog = null },
+            onConfirm = { _, name, dose, unit, perHour -> SedationStore.addIndication(drug.id, name, dose, unit, perHour); dialog = null },
         )
-        is SettingsDialog.EditIndication -> IndicationDialog(
-            title = "Indication · ${d.drug.name}",
+        is SheetDialog.EditIndication -> IndicationDialog(
+            title = "Indication · ${drug.name}",
+            choices = data.indicationChoices,
             askDrugName = false,
             initial = d.ind,
             onDismiss = { dialog = null },
-            onConfirm = { _, name, dose, unit -> SedationStore.editIndication(d.drug.id, d.ind.id, name, dose, unit); dialog = null },
+            onConfirm = { _, name, dose, unit, perHour ->
+                SedationStore.editIndication(drug.id, d.ind.id, name, dose, unit, perHour); dialog = null
+            },
         )
-        is SettingsDialog.DeleteIndication -> ConfirmDialog(
-            text = "Supprimer l'indication « ${d.ind.name} » de ${d.drug.name} ?",
+        is SheetDialog.DeleteIndication -> ConfirmDialog(
+            text = "Supprimer l'indication « ${d.ind.name} » de ${drug.name} ?",
             onDismiss = { dialog = null },
-            onConfirm = { SedationStore.deleteIndication(d.drug.id, d.ind.id); dialog = null },
+            onConfirm = {
+                SedationInputs.picks.removeAll { it.drugId == drug.id && it.indicationId == d.ind.id }
+                SedationStore.deleteIndication(drug.id, d.ind.id); dialog = null
+            },
         )
+    }
+}
+
+@Composable
+private fun SheetLine(label: String, value: String) {
+    Column {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyLarge)
     }
 }
 
 @Composable
 private fun IndicationRow(ind: Indication, onEdit: () -> Unit, onDelete: () -> Unit, onDose: (Double) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(ind.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).clickable(onClick = onEdit))
-        val down = roundDose(ind.dosePerKg - doseStep(ind.dosePerKg, up = false))
-        FilledTonalIconButton(onClick = { onDose(down) }, enabled = down > 0) {
-            Icon(Icons.Filled.Remove, contentDescription = "Diminuer")
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(ind.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).clickable(onClick = onEdit))
+            IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = "Supprimer l'indication") }
         }
-        Text(
-            "${formatNumber(ind.dosePerKg)} ${ind.unit.label}/kg",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.clickable(onClick = onEdit).padding(horizontal = 4.dp),
-        )
-        FilledTonalIconButton(onClick = { onDose(roundDose(ind.dosePerKg + doseStep(ind.dosePerKg, up = true))) }) {
-            Icon(Icons.Filled.Add, contentDescription = "Augmenter")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val down = roundDose(ind.dosePerKg - doseStep(ind.dosePerKg, up = false))
+            FilledTonalIconButton(onClick = { onDose(down) }, enabled = down > 0) {
+                Icon(Icons.Filled.Remove, contentDescription = "Diminuer")
+            }
+            Text(
+                "${formatNumber(ind.dosePerKg)} ${ind.posoLabel}",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.clickable(onClick = onEdit).padding(horizontal = 12.dp),
+            )
+            FilledTonalIconButton(onClick = { onDose(roundDose(ind.dosePerKg + doseStep(ind.dosePerKg, up = true))) }) {
+                Icon(Icons.Filled.Add, contentDescription = "Augmenter")
+            }
         }
-        IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = "Supprimer l'indication") }
     }
 }
+
+/** Unités proposées pour une posologie : bolus par kilo, ou débit par kilo et par heure. */
+private val POSO_UNITS: List<Pair<DoseUnit, Boolean>> =
+    listOf(DoseUnit.MG to false, DoseUnit.UG to false, DoseUnit.UI to false, DoseUnit.MG to true, DoseUnit.UG to true, DoseUnit.UI to true)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun IndicationDialog(
     title: String,
+    choices: List<String>,
     askDrugName: Boolean,
     initial: Indication?,
     onDismiss: () -> Unit,
-    onConfirm: (drugName: String, name: String, dose: Double, unit: DoseUnit) -> Unit,
+    onConfirm: (drugName: String, name: String, dose: Double, unit: DoseUnit, perHour: Boolean) -> Unit,
 ) {
+    val initialChoice = initial?.name?.let { n -> choices.firstOrNull { it.equals(n, ignoreCase = true) } ?: OTHER_INDICATION }
     var drugName by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var choice by remember { mutableStateOf(initialChoice) }
+    var other by remember { mutableStateOf(if (initialChoice == OTHER_INDICATION) initial?.name ?: "" else "") }
     var dose by remember { mutableStateOf(initial?.let { formatNumber(it.dosePerKg) } ?: "") }
     var unit by remember { mutableStateOf(initial?.unit ?: DoseUnit.MG) }
+    var perHour by remember { mutableStateOf(initial?.perHour ?: false) }
+    val name = if (choice == OTHER_INDICATION) other.trim() else choice.orEmpty()
     val doseValue = parseNumber(dose)?.takeIf { it > 0 }
     val valid = doseValue != null && name.isNotBlank() && (!askDrugName || drugName.isNotBlank())
 
@@ -515,7 +643,7 @@ private fun IndicationDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (askDrugName) {
                     OutlinedTextField(
                         value = drugName,
@@ -526,55 +654,59 @@ private fun IndicationDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it.take(40) },
-                    label = { Text("Indication") },
-                    placeholder = { Text("Induction, sédation procédurale…") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                Text("Indication", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (choices + OTHER_INDICATION).forEach { c ->
+                        FilterChip(
+                            selected = choice == c,
+                            onClick = {
+                                choice = c
+                                if (c != OTHER_INDICATION) perHour = c == MAINTENANCE_INDICATION
+                            },
+                            label = { Text(c) },
+                        )
+                    }
+                }
+                if (choice == OTHER_INDICATION) {
+                    OutlinedTextField(
+                        value = other,
+                        onValueChange = { other = it.take(40) },
+                        label = { Text("Ton indication") },
+                        supportingText = { Text("Elle sera ensuite proposée dans la liste.") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 OutlinedTextField(
                     value = dose,
                     onValueChange = { dose = numberFilter(it) },
                     label = { Text("Posologie") },
-                    suffix = { Text("${unit.label}/kg") },
+                    suffix = { Text("${unit.label}/kg" + if (perHour) "/h" else "") },
                     singleLine = true,
                     isError = dose.isNotBlank() && doseValue == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DoseUnit.entries.forEach { u ->
-                        FilterChip(selected = unit == u, onClick = { unit = u }, label = { Text("${u.label}/kg") })
+                    POSO_UNITS.forEach { (u, h) ->
+                        FilterChip(
+                            selected = unit == u && perHour == h,
+                            onClick = { unit = u; perHour = h },
+                            label = { Text("${u.label}/kg" + if (h) "/h" else "") },
+                        )
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(enabled = valid, onClick = { onConfirm(drugName, name, doseValue!!, unit) }) { Text("Enregistrer") }
+            TextButton(enabled = valid, onClick = { onConfirm(drugName, name, doseValue!!, unit, perHour) }) { Text("Enregistrer") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Annuler") } },
     )
 }
 
-/** Résumé de la fiche sous le nom de la drogue, dans les paramètres. */
-@Composable
-private fun DrugSummary(drug: Drug, onEdit: () -> Unit) {
-    val lines = listOfNotNull(
-        "Calcul sur le ${if (drug.useIdeal) "poids idéal" else "poids réel"}",
-        drug.maxDose?.let { "Dose max : ${formatNumber(it)} ${drug.maxUnit.label}" },
-        drug.info.takeIf { it.isNotBlank() }?.let { "ⓘ $it" },
-    )
-    Text(
-        lines.joinToString("\n"),
-        style = MaterialTheme.typography.bodySmall,
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onEdit).padding(bottom = 4.dp),
-    )
-}
-
-/** Fiche de la drogue : nom, concentration des ampoules, dose max et poids de calcul. */
+/** Modification de la fiche : nom, concentration des ampoules, dose max, poids de calcul et remarques. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DrugDialog(drug: Drug, onDismiss: () -> Unit) {
@@ -583,6 +715,7 @@ private fun DrugDialog(drug: Drug, onDismiss: () -> Unit) {
     var max by remember { mutableStateOf(drug.maxDose?.let { formatNumber(it) } ?: "") }
     var maxUnit by remember { mutableStateOf(drug.maxUnit) }
     var useIdeal by remember { mutableStateOf(drug.useIdeal) }
+    var remarks by remember { mutableStateOf(drug.remarks) }
     val maxValue = parseNumber(max)?.takeIf { it > 0 }
     val valid = name.isNotBlank() && (max.isBlank() || maxValue != null)
 
@@ -611,7 +744,7 @@ private fun DrugDialog(drug: Drug, onDismiss: () -> Unit) {
                 OutlinedTextField(
                     value = max,
                     onValueChange = { max = numberFilter(it) },
-                    label = { Text("Dose max (facultatif)") },
+                    label = { Text("Dose max d'un bolus (facultatif)") },
                     suffix = { Text(maxUnit.label) },
                     singleLine = true,
                     isError = max.isNotBlank() && maxValue == null,
@@ -632,11 +765,19 @@ private fun DrugDialog(drug: Drug, onDismiss: () -> Unit) {
                     Checkbox(checked = useIdeal, onCheckedChange = { useIdeal = true })
                     Text("Poids idéal")
                 }
+                OutlinedTextField(
+                    value = remarks,
+                    onValueChange = { remarks = it.take(1000) },
+                    label = { Text("Remarques") },
+                    minLines = 3,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         },
         confirmButton = {
             TextButton(enabled = valid, onClick = {
-                SedationStore.editDrug(drug.id, name, info, if (max.isBlank()) null else maxValue, maxUnit, useIdeal)
+                SedationStore.editDrug(drug.id, name, info, if (max.isBlank()) null else maxValue, maxUnit, useIdeal, remarks)
                 onDismiss()
             }) { Text("Enregistrer") }
         },

@@ -18,8 +18,21 @@ enum class DoseUnit(val label: String) {
     }
 }
 
-/** Une indication d'une drogue (par exemple « Induction » ou « Sédation procédurale ») et sa posologie par kilo. */
-data class Indication(val id: Long, val name: String, val dosePerKg: Double, val unit: DoseUnit)
+/**
+ * Une indication d'une drogue (par exemple « Induction » ou « Entretien de sédation ») et sa posologie par kilo,
+ * en bolus ou par heure ([perHour]) pour l'entretien.
+ */
+data class Indication(val id: Long, val name: String, val dosePerKg: Double, val unit: DoseUnit, val perHour: Boolean = false) {
+    /** « mg/kg » ou « mg/kg/h ». */
+    val posoLabel: String get() = "${unit.label}/kg" + if (perHour) "/h" else ""
+    /** « mg » ou « mg/h ». */
+    val doseLabel: String get() = unit.label + if (perHour) "/h" else ""
+}
+
+/** Indications toujours proposées ; « Autre » permet d'en écrire une, gardée ensuite dans la liste. */
+val PRESET_INDICATIONS = listOf("Induction", "Entretien de sédation", "Sédation procédurale")
+const val OTHER_INDICATION = "Autre"
+const val MAINTENANCE_INDICATION = "Entretien de sédation"
 
 /**
  * Fiche d'une drogue : ses indications, un texte libre sur les ampoules (affiché par le « i »),
@@ -33,6 +46,7 @@ data class Drug(
     val maxDose: Double? = null,
     val maxUnit: DoseUnit = DoseUnit.MG,
     val useIdeal: Boolean = false,
+    val remarks: String = "",
 )
 
 /** Dose calculée pour une drogue : [dose] est plafonnée à la dose max, [raw] est le calcul brut. */
@@ -48,17 +62,25 @@ fun convertDose(v: Double, from: DoseUnit, to: DoseUnit): Double? = when {
 
 fun computeDose(drug: Drug, ind: Indication, weightKg: Double): DoseResult {
     val raw = ind.dosePerKg * weightKg
-    val max = drug.maxDose?.let { convertDose(it, drug.maxUnit, ind.unit) }
+    // La dose max s'applique aux bolus, pas aux débits par heure.
+    val max = if (ind.perHour) null else drug.maxDose?.let { convertDose(it, drug.maxUnit, ind.unit) }
     return if (max != null && raw > max) DoseResult(max, raw, true) else DoseResult(raw, raw, false)
 }
 
-data class SedationData(val drugs: List<Drug> = emptyList())
+data class SedationData(
+    val drugs: List<Drug> = emptyList(),
+    /** Indications écrites avec « Autre », proposées ensuite dans la liste. */
+    val customIndications: List<String> = emptyList(),
+) {
+    /** Liste proposée au choix d'une indication : pré-remplies, puis personnalisées, puis « Autre ». */
+    val indicationChoices: List<String> get() = PRESET_INDICATIONS + customIndications
+}
 
 /** Liste de départ proposée quand la liste est vide : posologies adultes usuelles, à vérifier et ajuster. */
 private val STARTER: List<Pair<String, List<Triple<String, Double, DoseUnit>>>> = listOf(
-    "Étomidate" to listOf(Triple("Induction séquence rapide", 0.3, DoseUnit.MG)),
+    "Étomidate" to listOf(Triple("Induction", 0.3, DoseUnit.MG)),
     "Kétamine" to listOf(
-        Triple("Induction séquence rapide", 2.0, DoseUnit.MG),
+        Triple("Induction", 2.0, DoseUnit.MG),
         Triple("Sédation procédurale", 1.0, DoseUnit.MG),
     ),
     "Propofol" to listOf(
@@ -67,8 +89,8 @@ private val STARTER: List<Pair<String, List<Triple<String, Double, DoseUnit>>>> 
     ),
     "Midazolam" to listOf(Triple("Sédation procédurale", 0.05, DoseUnit.MG)),
     "Sufentanil" to listOf(Triple("Induction", 0.2, DoseUnit.UG)),
-    "Succinylcholine" to listOf(Triple("Curarisation séquence rapide", 1.0, DoseUnit.MG)),
-    "Rocuronium" to listOf(Triple("Curarisation séquence rapide", 1.2, DoseUnit.MG)),
+    "Succinylcholine" to listOf(Triple("Induction", 1.0, DoseUnit.MG)),
+    "Rocuronium" to listOf(Triple("Induction", 1.2, DoseUnit.MG)),
 )
 
 /**
@@ -108,28 +130,56 @@ object SedationStore {
     private fun changeDrug(drugId: Long, change: (Drug) -> Drug) =
         update { d -> d.copy(drugs = d.drugs.map { if (it.id == drugId) change(it) else it }) }
 
-    fun addDrug(name: String, indication: String, dosePerKg: Double, unit: DoseUnit) = update { d ->
-        val id = nextId(d)
-        d.copy(drugs = d.drugs + Drug(id, name.trim(), listOf(Indication(id + 1, indication.trim(), roundDose(dosePerKg), unit))))
+    /** Ajoute une indication écrite avec « Autre » à la liste proposée. */
+    private fun withCustom(d: SedationData, name: String): SedationData {
+        val n = name.trim()
+        val known = d.indicationChoices.any { it.equals(n, ignoreCase = true) } || n.equals(OTHER_INDICATION, ignoreCase = true)
+        return if (n.isEmpty() || known) d else d.copy(customIndications = d.customIndications + n)
     }
 
-    fun editDrug(drugId: Long, name: String, info: String, maxDose: Double?, maxUnit: DoseUnit, useIdeal: Boolean) =
+    /** Retire de la liste proposée les indications personnalisées données. */
+    private fun withoutCustom(d: SedationData, names: Collection<String>): SedationData =
+        d.copy(customIndications = d.customIndications.filterNot { c -> names.any { it.equals(c, ignoreCase = true) } })
+
+    /** Crée une drogue avec sa première indication ; renvoie son id. */
+    fun addDrug(name: String, indication: String, dosePerKg: Double, unit: DoseUnit, perHour: Boolean): Long {
+        var id = 0L
+        update { d0 ->
+            val d = withCustom(d0, indication)
+            id = nextId(d)
+            d.copy(drugs = d.drugs + Drug(id, name.trim(), listOf(Indication(id + 1, indication.trim(), roundDose(dosePerKg), unit, perHour))))
+        }
+        return id
+    }
+
+    fun editDrug(drugId: Long, name: String, info: String, maxDose: Double?, maxUnit: DoseUnit, useIdeal: Boolean, remarks: String) =
         changeDrug(drugId) {
-            it.copy(name = name.trim(), info = info.trim(), maxDose = maxDose?.let(::roundDose), maxUnit = maxUnit, useIdeal = useIdeal)
+            it.copy(
+                name = name.trim(), info = info.trim(), maxDose = maxDose?.let(::roundDose), maxUnit = maxUnit,
+                useIdeal = useIdeal, remarks = remarks.trim(),
+            )
         }
 
-    fun deleteDrug(drugId: Long) = update { d -> d.copy(drugs = d.drugs.filterNot { it.id == drugId }) }
+    fun deleteDrug(drugId: Long) = update { d ->
+        val names = d.drugs.firstOrNull { it.id == drugId }?.indications?.map { it.name }.orEmpty()
+        withoutCustom(d, names).copy(drugs = d.drugs.filterNot { it.id == drugId })
+    }
 
-    fun addIndication(drugId: Long, name: String, dosePerKg: Double, unit: DoseUnit) = update { d ->
+    fun addIndication(drugId: Long, name: String, dosePerKg: Double, unit: DoseUnit, perHour: Boolean) = update { d0 ->
+        val d = withCustom(d0, name)
         val id = nextId(d)
         d.copy(drugs = d.drugs.map {
-            if (it.id == drugId) it.copy(indications = it.indications + Indication(id, name.trim(), roundDose(dosePerKg), unit)) else it
+            if (it.id == drugId) it.copy(indications = it.indications + Indication(id, name.trim(), roundDose(dosePerKg), unit, perHour)) else it
         })
     }
 
-    fun editIndication(drugId: Long, indicationId: Long, name: String, dosePerKg: Double, unit: DoseUnit) = changeDrug(drugId) { drug ->
-        drug.copy(indications = drug.indications.map {
-            if (it.id == indicationId) it.copy(name = name.trim(), dosePerKg = roundDose(dosePerKg), unit = unit) else it
+    fun editIndication(drugId: Long, indicationId: Long, name: String, dosePerKg: Double, unit: DoseUnit, perHour: Boolean) = update { d0 ->
+        val d = withCustom(d0, name)
+        d.copy(drugs = d.drugs.map { drug ->
+            if (drug.id != drugId) drug
+            else drug.copy(indications = drug.indications.map {
+                if (it.id == indicationId) it.copy(name = name.trim(), dosePerKg = roundDose(dosePerKg), unit = unit, perHour = perHour) else it
+            })
         })
     }
 
@@ -137,8 +187,13 @@ object SedationStore {
         drug.copy(indications = drug.indications.map { if (it.id == indicationId) it.copy(dosePerKg = roundDose(dosePerKg)) else it })
     }
 
-    fun deleteIndication(drugId: Long, indicationId: Long) = changeDrug(drugId) { drug ->
-        drug.copy(indications = drug.indications.filterNot { it.id == indicationId })
+    /** Supprimer une indication écrite avec « Autre » la retire aussi de la liste proposée. */
+    fun deleteIndication(drugId: Long, indicationId: Long) = update { d ->
+        val name = d.drugs.firstOrNull { it.id == drugId }?.indications?.firstOrNull { it.id == indicationId }?.name
+        val next = d.copy(drugs = d.drugs.map { drug ->
+            if (drug.id == drugId) drug.copy(indications = drug.indications.filterNot { it.id == indicationId }) else drug
+        })
+        if (name != null) withoutCustom(next, listOf(name)) else next
     }
 
     fun addStarterList() = update { d ->
@@ -156,32 +211,42 @@ object SedationStore {
             d.drugs.forEach { drug ->
                 val o = JSONObject().put("id", drug.id).put("name", drug.name).put("indications", JSONArray().apply {
                     drug.indications.forEach {
-                        put(JSONObject().put("id", it.id).put("name", it.name).put("dose", it.dosePerKg).put("unit", it.unit.name))
+                        put(
+                            JSONObject().put("id", it.id).put("name", it.name).put("dose", it.dosePerKg)
+                                .put("unit", it.unit.name).put("perHour", it.perHour)
+                        )
                     }
                 })
-                o.put("info", drug.info).put("maxUnit", drug.maxUnit.name).put("useIdeal", drug.useIdeal)
+                o.put("info", drug.info).put("maxUnit", drug.maxUnit.name).put("useIdeal", drug.useIdeal).put("remarks", drug.remarks)
                 drug.maxDose?.let { o.put("maxDose", it) }
                 put(o)
             }
         })
+        put("customIndications", JSONArray(d.customIndications))
     }.toString()
 
     private fun parse(text: String): SedationData {
-        val drugs = JSONObject(text).optJSONArray("drugs") ?: JSONArray()
+        val root = JSONObject(text)
+        val drugs = root.optJSONArray("drugs") ?: JSONArray()
+        val custom = root.optJSONArray("customIndications") ?: JSONArray()
         return SedationData((0 until drugs.length()).map { drugs.getJSONObject(it) }.map { o ->
             val inds = o.optJSONArray("indications") ?: JSONArray()
             Drug(
                 o.getLong("id"),
                 o.getString("name"),
                 (0 until inds.length()).map { inds.getJSONObject(it) }.map {
-                    Indication(it.getLong("id"), it.getString("name"), it.getDouble("dose"), DoseUnit.of(it.optString("unit")))
+                    Indication(
+                        it.getLong("id"), it.getString("name"), it.getDouble("dose"), DoseUnit.of(it.optString("unit")),
+                        it.optBoolean("perHour", false),
+                    )
                 },
                 info = o.optString("info", ""),
                 maxDose = if (o.has("maxDose")) o.getDouble("maxDose") else null,
                 maxUnit = DoseUnit.of(o.optString("maxUnit")),
                 useIdeal = o.optBoolean("useIdeal", false),
+                remarks = o.optString("remarks", ""),
             )
-        })
+        }, (0 until custom.length()).map { custom.getString(it) })
     }
 }
 
